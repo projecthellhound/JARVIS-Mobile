@@ -274,6 +274,8 @@ String sanitizeTextForSpeech(String text) {
   clean = clean.replaceAll(RegExp(r'[*#~`>]'), '');
   // Remove emoji
   clean = clean.replaceAll(_emojiRegex, '');
+  // Convert trailing dashes at end of clause into natural pause/comma to prevent speech stall
+  clean = clean.replaceAll(RegExp(r'\s*[—–\-]+\s*$'), ',');
   // Collapse whitespace
   clean = clean.replaceAll(RegExp(r'\s+'), ' ').trim();
   // Remove space before punctuation

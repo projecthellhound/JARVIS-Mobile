@@ -328,7 +328,13 @@ class VoiceService {
       await tempFile.writeAsBytes(bytes, flush: true);
 
       await _audioPlayer.play(DeviceFileSource(tempFile.path));
-      await _currentPlaybackCompleter!.future;
+      try {
+        await _currentPlaybackCompleter!.future
+            .timeout(const Duration(seconds: 45));
+      } on TimeoutException {
+        debugPrint(
+            '[VoiceService] Audio playback timed out waiting for platform completion');
+      }
 
       // Clean up temporary file
       try {
@@ -373,7 +379,13 @@ class VoiceService {
       });
 
       await _flutterTts.speak(text);
-      await _currentPlaybackCompleter!.future;
+      try {
+        await _currentPlaybackCompleter!.future
+            .timeout(const Duration(seconds: 45));
+      } on TimeoutException {
+        debugPrint(
+            '[VoiceService] Native TTS timed out waiting for platform completion');
+      }
     } catch (e) {
       debugPrint('[VoiceService] Native TTS error: $e');
     }
