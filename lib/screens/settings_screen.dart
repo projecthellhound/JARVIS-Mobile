@@ -30,6 +30,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _systemPromptCtl = TextEditingController();
   final _maxTurnsCtl = TextEditingController();
 
+  // Voice controllers & state
+  final _fishApiKeyCtl = TextEditingController();
+  final _fishVoiceIdCtl = TextEditingController();
+  final _fishModelCtl = TextEditingController();
+  final _sttLangCtl = TextEditingController();
+  final _fishDailyCapCtl = TextEditingController();
+  final _fastModelCtl = TextEditingController();
+  final _deepModelCtl = TextEditingController();
+  String _routingMode = 'auto';
+  bool _obscureFishKey = true;
+  bool _speakReplies = true;
+  bool _fallbackToPhoneVoice = true;
+  bool _preferOfflineRecognition = false;
+  int _fishUsageToday = 0;
+  int _fishUsageTotal = 0;
+
   String _provider = 'nvidia';
   bool _obscureApiKey = true;
   bool _testingConnection = false;
@@ -54,6 +70,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final extra = await widget.settingsService.getExtraFields();
     final prompt = await widget.settingsService.getSystemPrompt();
     final maxTurns = await widget.settingsService.getMaxTurns();
+    final fishKey = await widget.settingsService.getFishApiKey();
+    final fishVoice = await widget.settingsService.getFishVoiceId();
+    final fishModel = await widget.settingsService.getFishModel();
+    final speakReplies = await widget.settingsService.getSpeakReplies();
+    final fallback = await widget.settingsService.getFallbackToPhoneVoice();
+    final sttLang = await widget.settingsService.getSttLanguage();
+    final preferOffline = await widget.settingsService.getPreferOfflineRecognition();
+    final fishCap = await widget.settingsService.getFishDailyCap();
+    final usageToday = await widget.settingsService.getFishUsageToday();
+    final usageTotal = await widget.settingsService.getFishUsageTotal();
+    final routingMode = await widget.settingsService.getRoutingMode();
+    final fastModel = await widget.settingsService.getFastModel();
+    final deepModel = await widget.settingsService.getDeepModel();
 
     if (!mounted) return;
     setState(() {
@@ -67,6 +96,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _extraFieldsCtl.text = extra;
       _systemPromptCtl.text = prompt;
       _maxTurnsCtl.text = maxTurns.toString();
+      _fishApiKeyCtl.text = fishKey;
+      _fishVoiceIdCtl.text = fishVoice;
+      _fishModelCtl.text = fishModel;
+      _speakReplies = speakReplies;
+      _fallbackToPhoneVoice = fallback;
+      _sttLangCtl.text = sttLang;
+      _preferOfflineRecognition = preferOffline;
+      _fishDailyCapCtl.text = fishCap > 0 ? fishCap.toString() : '';
+      _fishUsageToday = usageToday;
+      _fishUsageTotal = usageTotal;
+      _routingMode = routingMode;
+      _fastModelCtl.text = fastModel;
+      _deepModelCtl.text = deepModel;
     });
   }
 
@@ -81,6 +123,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await widget.settingsService.setExtraFields(_extraFieldsCtl.text);
     await widget.settingsService.setSystemPrompt(_systemPromptCtl.text);
     await widget.settingsService.setMaxTurns(int.tryParse(_maxTurnsCtl.text) ?? 8);
+    await widget.settingsService.setFishApiKey(_fishApiKeyCtl.text);
+    await widget.settingsService.setFishVoiceId(_fishVoiceIdCtl.text);
+    await widget.settingsService.setFishModel(_fishModelCtl.text);
+    await widget.settingsService.setSpeakReplies(_speakReplies);
+    await widget.settingsService.setFallbackToPhoneVoice(_fallbackToPhoneVoice);
+    await widget.settingsService.setSttLanguage(_sttLangCtl.text);
+    await widget.settingsService.setPreferOfflineRecognition(_preferOfflineRecognition);
+    await widget.settingsService.setFishDailyCap(int.tryParse(_fishDailyCapCtl.text) ?? 0);
+    await widget.settingsService.setRoutingMode(_routingMode);
+    await widget.settingsService.setFastModel(_fastModelCtl.text);
+    await widget.settingsService.setDeepModel(_deepModelCtl.text);
     widget.onSettingsChanged?.call();
   }
 
@@ -285,6 +338,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _extraFieldsCtl.dispose();
     _systemPromptCtl.dispose();
     _maxTurnsCtl.dispose();
+    _fishApiKeyCtl.dispose();
+    _fishVoiceIdCtl.dispose();
+    _fishModelCtl.dispose();
+    _sttLangCtl.dispose();
+    _fishDailyCapCtl.dispose();
+    _fastModelCtl.dispose();
+    _deepModelCtl.dispose();
     super.dispose();
   }
 
@@ -458,6 +518,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 16),
 
+          // Dynamic Model Routing (Single Key)
+          _buildSectionHeader('DYNAMIC MODEL ROUTER (SINGLE NVIDIA KEY)'),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: HudTheme.bgRaised,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: HudTheme.borderSubtle),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: _routingMode,
+                dropdownColor: HudTheme.bgRaised,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(
+                    value: 'auto',
+                    child: Text('Auto (Smart Route - Recommended)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'fast',
+                    child: Text('Always Fast Tier (Bolt 4B / Laguna)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'deep',
+                    child: Text('Always Deep Tier (Nemotron 550B)'),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(() => _routingMode = val);
+                  _saveSettings();
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _fastModelCtl,
+            onChanged: (_) => _saveSettings(),
+            decoration: const InputDecoration(
+              labelText: 'Fast Reflex Model (Voice & Quick Talk)',
+              helperText: 'Default: nvidia/nemotron-3.5-bolt-e4b (or poolside/laguna-xs-2.1)',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _deepModelCtl,
+            onChanged: (_) => _saveSettings(),
+            decoration: const InputDecoration(
+              labelText: 'Deep Frontier Model (Analysis / Code / OSINT)',
+              helperText: 'Default: nvidia/nemotron-3-ultra-550b-a55b',
+            ),
+          ),
+          const SizedBox(height: 16),
+
           // Temperature & Top P
           Row(
             children: [
@@ -549,6 +665,161 @@ class _SettingsScreenState extends State<SettingsScreen> {
             decoration: const InputDecoration(
               labelText: 'Voice-style Persona',
               helperText: 'Sent as messages[0] with role "system".',
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // Section: Voice Configuration
+          _buildSectionHeader('VOICE CONFIGURATION'),
+          TextField(
+            controller: _fishApiKeyCtl,
+            obscureText: _obscureFishKey,
+            onChanged: (_) => _saveSettings(),
+            decoration: InputDecoration(
+              labelText: 'Fish Audio API Key (Optional)',
+              hintText: 'Enter Fish Audio key for neural voice...',
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureFishKey ? Icons.visibility_off : Icons.visibility,
+                  color: HudTheme.cyan,
+                  size: 20,
+                ),
+                onPressed: () => setState(() => _obscureFishKey = !_obscureFishKey),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Stored securely in Android Keystore',
+                style: TextStyle(color: HudTheme.textMuted, fontSize: 11),
+              ),
+              TextButton(
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Get free key from: https://fish.audio/app/developers'),
+                    ),
+                  );
+                },
+                child: const Text(
+                  'Get free key (fish.audio)',
+                  style: TextStyle(color: HudTheme.cyan, fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _fishVoiceIdCtl,
+                  onChanged: (_) => _saveSettings(),
+                  decoration: const InputDecoration(
+                    labelText: 'Voice ID',
+                    helperText: 'Desktop: 05b36da8574341d0803391491850db20',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _fishModelCtl,
+                  onChanged: (_) => _saveSettings(),
+                  decoration: const InputDecoration(
+                    labelText: 'Model',
+                    helperText: 'Desktop: s2.1-pro-free',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Speak replies', style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
+            subtitle: const Text('Automatically synthesize spoken responses', style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
+            value: _speakReplies,
+            activeThumbColor: HudTheme.cyan,
+            onChanged: (v) {
+              setState(() => _speakReplies = v);
+              _saveSettings();
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Fall back to phone voice if Fish fails', style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
+            subtitle: const Text('Uses Android system TTS if Fish Audio key is missing, empty, or exhausted', style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
+            value: _fallbackToPhoneVoice,
+            activeThumbColor: HudTheme.cyan,
+            onChanged: (v) {
+              setState(() => _fallbackToPhoneVoice = v);
+              _saveSettings();
+            },
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _sttLangCtl,
+            onChanged: (_) => _saveSettings(),
+            decoration: const InputDecoration(
+              labelText: 'Speech Recognition Language',
+              helperText: 'Default: en-US',
+            ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Prefer offline recognition', style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
+            subtitle: const Text(
+              'On-device recognition keeps audio on the phone; otherwise Android may send audio to Google speech service.',
+              style: TextStyle(color: HudTheme.textSecondary, fontSize: 12),
+            ),
+            value: _preferOfflineRecognition,
+            activeThumbColor: HudTheme.cyan,
+            onChanged: (v) {
+              setState(() => _preferOfflineRecognition = v);
+              _saveSettings();
+            },
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _fishDailyCapCtl,
+            keyboardType: TextInputType.number,
+            onChanged: (_) => _saveSettings(),
+            decoration: const InputDecoration(
+              labelText: 'Daily Character Cap (0 = Unlimited)',
+              helperText: 'Protects Fish Audio credits by switching to phone voice when exceeded',
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: HudTheme.bgRaised,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: HudTheme.borderSubtle),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Fish Audio Usage:',
+                  style: TextStyle(color: HudTheme.textSecondary, fontSize: 12),
+                ),
+                Text(
+                  'Today: $_fishUsageToday chars  |  Total: $_fishUsageTotal chars',
+                  style: const TextStyle(
+                    color: HudTheme.cyan,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 30),

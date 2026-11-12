@@ -33,6 +33,7 @@ class ChatMessage {
 
 class SettingsService {
   static const String _keyApiKey = 'nvidia_api_key';
+  static const String _keyFishApiKey = 'fish_audio_api_key';
   static const String _prefProvider = 'provider_type';
   static const String _prefBaseUrl = 'base_url';
   static const String _prefModel = 'selected_model';
@@ -43,6 +44,23 @@ class SettingsService {
   static const String _prefSystemPrompt = 'system_prompt';
   static const String _prefMaxTurns = 'max_history_turns';
   static const String _prefChatHistory = 'chat_history_json';
+
+  // Voice & Speech synthesis preferences
+  static const String _prefFishVoiceId = 'fish_voice_id';
+  static const String _prefFishModel = 'fish_model';
+  static const String _prefSpeakReplies = 'speak_replies';
+  static const String _prefFallbackToPhoneVoice = 'fallback_to_phone_voice';
+  static const String _prefSttLanguage = 'stt_language';
+  static const String _prefPreferOfflineRecognition = 'prefer_offline_recognition';
+  static const String _prefFishUsageToday = 'fish_usage_today';
+  static const String _prefFishUsageDate = 'fish_usage_date';
+  static const String _prefFishUsageTotal = 'fish_usage_total';
+  static const String _prefFishDailyCap = 'fish_daily_cap';
+
+  // Model routing preferences
+  static const String _prefRoutingMode = 'routing_mode';
+  static const String _prefFastModel = 'fast_model';
+  static const String _prefDeepModel = 'deep_model';
 
   final FlutterSecureStorage _secureStorage;
   SharedPreferences? _prefs;
@@ -69,6 +87,132 @@ class SettingsService {
 
   Future<void> setApiKey(String key) async {
     await _secureStorage.write(key: _keyApiKey, value: key.trim());
+  }
+
+  // ── Fish Audio API Key ─────────────────────────────────────
+
+  Future<String> getFishApiKey() async {
+    try {
+      return await _secureStorage.read(key: _keyFishApiKey) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> setFishApiKey(String key) async {
+    await _secureStorage.write(key: _keyFishApiKey, value: key.trim());
+  }
+
+  // ── Voice & Speech Preferences ─────────────────────────────
+
+  Future<String> getFishVoiceId() async {
+    final prefs = await _getPrefs();
+    return prefs.getString(_prefFishVoiceId) ?? kDefaultFishVoiceId;
+  }
+
+  Future<void> setFishVoiceId(String id) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_prefFishVoiceId, id.trim());
+  }
+
+  Future<String> getFishModel() async {
+    final prefs = await _getPrefs();
+    return prefs.getString(_prefFishModel) ?? kDefaultFishModel;
+  }
+
+  Future<void> setFishModel(String model) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_prefFishModel, model.trim());
+  }
+
+  Future<bool> getSpeakReplies() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_prefSpeakReplies) ?? true;
+  }
+
+  Future<void> setSpeakReplies(bool speak) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_prefSpeakReplies, speak);
+  }
+
+  Future<bool> getFallbackToPhoneVoice() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_prefFallbackToPhoneVoice) ?? true;
+  }
+
+  Future<void> setFallbackToPhoneVoice(bool fallback) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_prefFallbackToPhoneVoice, fallback);
+  }
+
+  Future<String> getSttLanguage() async {
+    final prefs = await _getPrefs();
+    return prefs.getString(_prefSttLanguage) ?? 'en-US';
+  }
+
+  Future<void> setSttLanguage(String lang) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_prefSttLanguage, lang.trim());
+  }
+
+  Future<bool> getPreferOfflineRecognition() async {
+    final prefs = await _getPrefs();
+    return prefs.getBool(_prefPreferOfflineRecognition) ?? false;
+  }
+
+  Future<void> setPreferOfflineRecognition(bool offline) async {
+    final prefs = await _getPrefs();
+    await prefs.setBool(_prefPreferOfflineRecognition, offline);
+  }
+
+  Future<int> getFishDailyCap() async {
+    final prefs = await _getPrefs();
+    return prefs.getInt(_prefFishDailyCap) ?? 0;
+  }
+
+  Future<void> setFishDailyCap(int cap) async {
+    final prefs = await _getPrefs();
+    await prefs.setInt(_prefFishDailyCap, cap);
+  }
+
+  Future<int> getFishUsageToday() async {
+    final prefs = await _getPrefs();
+    final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+    final savedDate = prefs.getString(_prefFishUsageDate);
+    if (savedDate != todayStr) {
+      await prefs.setString(_prefFishUsageDate, todayStr);
+      await prefs.setInt(_prefFishUsageToday, 0);
+      return 0;
+    }
+    return prefs.getInt(_prefFishUsageToday) ?? 0;
+  }
+
+  Future<int> getFishUsageTotal() async {
+    final prefs = await _getPrefs();
+    return prefs.getInt(_prefFishUsageTotal) ?? 0;
+  }
+
+  Future<void> recordFishUsage(int chars) async {
+    if (chars <= 0) return;
+    final prefs = await _getPrefs();
+    final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+    final savedDate = prefs.getString(_prefFishUsageDate);
+    var todayUsage = prefs.getInt(_prefFishUsageToday) ?? 0;
+    if (savedDate != todayStr) {
+      await prefs.setString(_prefFishUsageDate, todayStr);
+      todayUsage = 0;
+    }
+    todayUsage += chars;
+    final totalUsage = (prefs.getInt(_prefFishUsageTotal) ?? 0) + chars;
+    await prefs.setInt(_prefFishUsageToday, todayUsage);
+    await prefs.setInt(_prefFishUsageTotal, totalUsage);
+  }
+
+  Future<bool> isFishDailyCapReached() async {
+    final cap = await getFishDailyCap();
+    if (cap <= 0) return false;
+    final used = await getFishUsageToday();
+    return used >= cap;
   }
 
   // ── Provider & Base URL ────────────────────────────────────
@@ -103,6 +247,38 @@ class SettingsService {
   Future<void> setModel(String model) async {
     final prefs = await _getPrefs();
     await prefs.setString(_prefModel, model.trim());
+  }
+
+  // ── Dynamic Model Router ───────────────────────────────────
+
+  Future<String> getRoutingMode() async {
+    final prefs = await _getPrefs();
+    return prefs.getString(_prefRoutingMode) ?? kDefaultRoutingMode;
+  }
+
+  Future<void> setRoutingMode(String mode) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_prefRoutingMode, mode.trim());
+  }
+
+  Future<String> getFastModel() async {
+    final prefs = await _getPrefs();
+    return prefs.getString(_prefFastModel) ?? kDefaultFastModel;
+  }
+
+  Future<void> setFastModel(String model) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_prefFastModel, model.trim());
+  }
+
+  Future<String> getDeepModel() async {
+    final prefs = await _getPrefs();
+    return prefs.getString(_prefDeepModel) ?? kDefaultDeepModel;
+  }
+
+  Future<void> setDeepModel(String model) async {
+    final prefs = await _getPrefs();
+    await prefs.setString(_prefDeepModel, model.trim());
   }
 
   Future<double> getTemperature() async {

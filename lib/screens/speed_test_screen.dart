@@ -17,6 +17,7 @@ class ModelBenchmarkEntry {
   final bool differentSettings;
   final String? status; // 'Available', 'Missing (404)', or error message
   final bool isError;
+  final bool isRetired;
 
   const ModelBenchmarkEntry({
     required this.candidate,
@@ -28,6 +29,7 @@ class ModelBenchmarkEntry {
     this.differentSettings = false,
     this.status,
     this.isError = false,
+    this.isRetired = false,
   });
 }
 
@@ -89,13 +91,14 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
         _currentStep = 'Benchmarking ${candidate.label}...';
       });
 
-      // If server models were retrieved and this ID is missing, mark as missing
+      // If server models were retrieved and this ID is missing, mark as retired / not available
       if (serverModels.isNotEmpty && !serverModels.contains(candidate.id)) {
         setState(() {
           _results.add(ModelBenchmarkEntry(
             candidate: candidate,
-            status: 'Not listed on server',
-            isError: true,
+            status: 'retired / not available',
+            isRetired: true,
+            isError: false,
           ));
         });
         continue;
@@ -149,11 +152,17 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
           ));
         });
       } else {
+        final err = bestRun?.error ?? 'Error during test';
+        final isRetired = err.contains('410') ||
+            err.contains('404') ||
+            err.contains('retired or not available') ||
+            err.contains('not listed');
         setState(() {
           _results.add(ModelBenchmarkEntry(
             candidate: candidate,
-            status: bestRun?.error ?? 'Error during test',
-            isError: true,
+            status: isRetired ? 'retired / not available' : err,
+            isRetired: isRetired,
+            isError: !isRetired,
           ));
         });
       }
@@ -164,11 +173,12 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
       setState(() {
         _isRunning = false;
         _currentStep = '';
-        // Sort: Successful runs sorted by TTFS ascending; errors at bottom
+        // Sort: Successful runs sorted by TTFS ascending; retired and errors at bottom
         _results.sort((a, b) {
+          if (a.isRetired && !b.isRetired) return 1;
+          if (!a.isRetired && b.isRetired) return -1;
           if (a.isError && !b.isError) return 1;
           if (!a.isError && b.isError) return -1;
-          if (a.isError && b.isError) return 0;
           final aTime = a.ttfs?.inMilliseconds ?? 999999;
           final bTime = b.ttfs?.inMilliseconds ?? 999999;
           return aTime.compareTo(bTime);
@@ -380,7 +390,21 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                                   style: TextStyle(color: HudTheme.cyan, fontSize: 9),
                                 ),
                               ),
-                            if (r.isError)
+                            if (r.isRetired)
+                              Container(
+                                margin: const EdgeInsets.only(top: 2),
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: HudTheme.bg2,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: HudTheme.textMuted, width: 0.5),
+                                ),
+                                child: const Text(
+                                  'retired / not available',
+                                  style: TextStyle(color: HudTheme.textMuted, fontSize: 9),
+                                ),
+                              ),
+                            if (r.isError && !r.isRetired)
                               Text(
                                 r.status ?? 'Failed',
                                 style: const TextStyle(color: HudTheme.danger, fontSize: 10),
@@ -388,16 +412,16 @@ class _SpeedTestScreenState extends State<SpeedTestScreen> {
                           ],
                         ),
                       ),
-                      DataCell(Text(r.isError ? '—' : _fmt(r.ttfs), style: const TextStyle(fontSize: 12))),
-                      DataCell(Text(r.isError ? '—' : _fmt(r.ttft), style: const TextStyle(fontSize: 12))),
-                      DataCell(Text(r.isError ? '—' : (r.tps?.toStringAsFixed(1) ?? '—'), style: const TextStyle(fontSize: 12))),
+                      DataCell(Text((r.isError || r.isRetired) ? '—' : _fmt(r.ttfs), style: const TextStyle(fontSize: 12))),
+                      DataCell(Text((r.isError || r.isRetired) ? '—' : _fmt(r.ttft), style: const TextStyle(fontSize: 12))),
+                      DataCell(Text((r.isError || r.isRetired) ? '—' : (r.tps?.toStringAsFixed(1) ?? '—'), style: const TextStyle(fontSize: 12))),
                       DataCell(
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             minimumSize: const Size(60, 28),
                           ),
-                          onPressed: r.isError ? null : () => _useModel(r.candidate.id),
+                          onPressed: (r.isError || r.isRetired) ? null : () => _useModel(r.candidate.id),
                           child: const Text('Use', style: TextStyle(fontSize: 11)),
                         ),
                       ),

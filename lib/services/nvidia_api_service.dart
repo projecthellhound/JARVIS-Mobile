@@ -128,8 +128,11 @@ class NvidiaApiService {
       }
       return 'Rate limit reached (429). NVIDIA free endpoints are congested; please wait a moment.';
     }
-    if (statusCode == 404) {
-      return 'Model or endpoint not found (404). Please verify the model ID in Settings.';
+    if (statusCode == 404 || statusCode == 410) {
+      return 'Model retired or not available ($statusCode).';
+    }
+    if (statusCode == 402) {
+      return 'Payment required or credits exhausted (402).';
     }
     if (statusCode == 400 || statusCode == 422) {
       return 'Request rejected ($statusCode). The selected model may not support current request fields.';
