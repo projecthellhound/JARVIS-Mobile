@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. Mobile
 
-> **Companion app of the J.A.R.V.I.S. desktop app:** [https://github.com/project-hellhound-org/JARVIS](https://github.com/project-hellhound-org/JARVIS)  
+> **Companion app of the J.A.R.V.I.S. desktop app:** [https://github.com/projecthellhound/JARVIS](https://github.com/projecthellhound/JARVIS)  
 > While the desktop J.A.R.V.I.S. system is a comprehensive autonomous OSINT toolkit and intelligence engine, this mobile application is a lightweight conversational chat companion designed for tactical mobility with zero OSINT or world-telemetry capabilities.
 
 ---
