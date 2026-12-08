@@ -4,6 +4,10 @@ import '../nvidia_defaults.dart';
 import '../services/nvidia_api_service.dart';
 import '../services/settings_service.dart';
 import '../theme/hud_theme.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../services/update_service.dart';
 import 'speed_test_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -54,10 +58,102 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _connectionSuccess = false;
   bool _loadingModels = false;
 
+  String _appVersion = '';
+  bool _checkingUpdate = false;
+  String? _updateStatus;
+
   @override
   void initState() {
     super.initState();
     _loadSettings();
+    _loadVersion();
+  }
+
+  Future<void> _loadVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      setState(() => _appVersion = 'v${info.version}');
+    } catch (_) {
+      // Version is cosmetic; its absence must not break Settings.
+    }
+  }
+
+  Future<void> _checkForUpdate() async {
+    setState(() {
+      _checkingUpdate = true;
+      _updateStatus = null;
+    });
+
+    final service = UpdateService(
+      currentVersion: () async => (await PackageInfo.fromPlatform()).version,
+    );
+    final update = await service.check();
+    service.dispose();
+    if (!mounted) return;
+
+    setState(() {
+      _checkingUpdate = false;
+      _updateStatus = update == null ? 'You are on the latest version.' : null;
+    });
+    if (update != null) _offerUpdate(update);
+  }
+
+  Future<void> _offerUpdate(AvailableUpdate update) async {
+    final mb = update.sizeBytes == null
+        ? ''
+        : ' (${(update.sizeBytes! / 1048576).round()} MB)';
+
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: HudTheme.bgRaised,
+        title: Text('${update.version} available',
+            style: const TextStyle(color: HudTheme.textPrimary, fontSize: 16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'You are on v${update.currentVersion}.',
+              style: const TextStyle(
+                  color: HudTheme.textSecondary, fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            // Worth stating plainly: the usual fear with a sideloaded app is
+            // that updating means starting over. It does not, because every
+            // build carries the same signature.
+            const Text(
+              'Installing over the current version keeps your API keys and '
+              'conversation history.',
+              style: TextStyle(color: HudTheme.textMuted, fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Later',
+                style: TextStyle(color: HudTheme.textMuted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('Download$mb',
+                style: const TextStyle(color: HudTheme.cyan)),
+          ),
+        ],
+      ),
+    );
+
+    if (go != true) return;
+    final uri = Uri.parse(update.apkUrl);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open ${update.apkUrl}')),
+      );
+    }
   }
 
   Future<void> _loadSettings() async {
@@ -864,6 +960,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 30),
+
+          _buildSectionHeader('ABOUT'),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _appVersion.isEmpty
+                      ? 'J.A.R.V.I.S. Mobile'
+                      : 'J.A.R.V.I.S. Mobile $_appVersion',
+                  style: const TextStyle(
+                      color: HudTheme.textSecondary, fontSize: 12),
+                ),
+              ),
+              TextButton(
+                onPressed: _checkingUpdate ? null : _checkForUpdate,
+                child: Text(
+                  _checkingUpdate ? 'Checking…' : 'Check for updates',
+                  style: const TextStyle(color: HudTheme.cyan, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          if (_updateStatus != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                _updateStatus!,
+                style: const TextStyle(
+                    color: HudTheme.textMuted, fontSize: 11),
+              ),
+            ),
+          const SizedBox(height: 24),
 
           // Clear All Data Button
           OutlinedButton.icon(
