@@ -39,5 +39,24 @@ else
 fi
 
 echo
-echo "Ready to share:"
+# Guard against publishing a debug-signed build. The Android debug key is
+# shipped inside every SDK, so an app distributed with it can be updated by
+# anyone who cares to forge one. Fine on your own phone, never on a link.
+APKSIGNER="$(ls "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+SHAREABLE=1
+if [[ -n "$APKSIGNER" ]]; then
+  for apk in "$DIST"/jarvis*.apk; do
+    if "$APKSIGNER" verify --print-certs "$apk" 2>/dev/null | grep -q "CN=Android Debug"; then
+      SHAREABLE=0
+      break
+    fi
+  done
+fi
+
+if [[ "$SHAREABLE" == "1" ]]; then
+  echo "Ready to share:"
+else
+  echo "⚠  DEBUG-SIGNED — do not publish. Install locally only."
+  echo "   Add android/key.properties pointing at your upload keystore."
+fi
 du -h "$DIST"/jarvis*.apk | sed 's/^/  /'
