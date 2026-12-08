@@ -10,6 +10,50 @@ import '../nvidia_defaults.dart';
 import 'fish_audio_service.dart';
 import 'settings_service.dart';
 
+/// Join a recognizer session's text onto what earlier sessions produced.
+///
+/// Hold-to-talk restarts the recognizer whenever a session ends, and Android
+/// routinely redelivers words the previous session already reported. Joining
+/// with a plain space therefore stuttered the whole utterance back —
+/// "so what you think of that so what you think of that" — and that doubled
+/// text was what got sent to the model.
+///
+/// Overlap is matched on words rather than characters so a splice can never
+/// land mid-word, and compared without case or punctuation because the
+/// recognizer re-punctuates as it gains confidence.
+///
+/// Free of the service on purpose: it is pure text handling, and keeping it
+/// out of the class means it can be tested without standing up audio plugins.
+String combineTranscripts(String prefix, String current) {
+  final p = prefix.trim();
+  final c = current.trim();
+  if (p.isEmpty) return c;
+  if (c.isEmpty) return p;
+
+  String norm(String w) => w.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+  final pw = p.split(RegExp(r'\s+'));
+  final cw = c.split(RegExp(r'\s+'));
+
+  bool wordsMatch(int pStart, int count) {
+    for (var i = 0; i < count; i++) {
+      if (norm(pw[pStart + i]) != norm(cw[i])) return false;
+    }
+    return true;
+  }
+
+  // Longest tail of the accumulated text that the new text repeats.
+  final maxOverlap = pw.length < cw.length ? pw.length : cw.length;
+  for (var k = maxOverlap; k > 0; k--) {
+    if (wordsMatch(pw.length - k, k)) {
+      if (k == cw.length) return p; // nothing new was said
+      return '$p ${cw.sublist(k).join(' ')}';
+    }
+  }
+
+  return '$p $c';
+}
+
 enum VoiceState {
   idle,
   listening,
@@ -20,12 +64,153 @@ enum VoiceState {
 /// Fallback reason or notification callback for UI toasts/notices.
 typedef VoiceNoticeCallback = void Function(String message);
 
+// ── Testable Adapter Interfaces ──────────────────────────────
+
+abstract class ISpeechRecognizer {
+  Future<bool> initialize({
+    void Function(SpeechRecognitionError)? onError,
+    void Function(String)? onStatus,
+  });
+  Future<void> listen({
+    required void Function(dynamic result) onResult,
+    dynamic listenOptions,
+  });
+  Future<void> stop();
+  Future<void> cancel();
+  bool get isListening;
+}
+
+class DefaultSpeechRecognizer implements ISpeechRecognizer {
+  final stt.SpeechToText _recognizer;
+  DefaultSpeechRecognizer([stt.SpeechToText? recognizer])
+      : _recognizer = recognizer ?? stt.SpeechToText();
+
+  @override
+  Future<bool> initialize({
+    void Function(SpeechRecognitionError)? onError,
+    void Function(String)? onStatus,
+  }) {
+    return _recognizer.initialize(onError: onError, onStatus: onStatus);
+  }
+
+  @override
+  Future<void> listen({
+    required void Function(dynamic result) onResult,
+    dynamic listenOptions,
+  }) {
+    return _recognizer.listen(
+      onResult: (r) => onResult(r),
+      listenOptions: listenOptions as stt.SpeechListenOptions?,
+    );
+  }
+
+  @override
+  Future<void> stop() => _recognizer.stop();
+
+  @override
+  Future<void> cancel() => _recognizer.cancel();
+
+  @override
+  bool get isListening => _recognizer.isListening;
+}
+
+abstract class IAudioPlayer {
+  Future<void> play(Source source);
+  Future<void> stop();
+  Stream<void> get onPlayerComplete;
+  Future<void> dispose();
+}
+
+class DefaultAudioPlayer implements IAudioPlayer {
+  final AudioPlayer _player;
+  DefaultAudioPlayer([AudioPlayer? player]) : _player = player ?? AudioPlayer();
+
+  @override
+  Future<void> play(Source source) => _player.play(source);
+
+  @override
+  Future<void> stop() => _player.stop();
+
+  @override
+  Stream<void> get onPlayerComplete => _player.onPlayerComplete;
+
+  @override
+  Future<void> dispose() => _player.dispose();
+}
+
+abstract class INativeTts {
+  Future<dynamic> setLanguage(String language);
+  Future<dynamic> setPitch(double pitch);
+  Future<dynamic> setSpeechRate(double rate);
+  void setCompletionHandler(void Function() handler);
+  void setCancelHandler(void Function() handler);
+  void setErrorHandler(void Function(dynamic) handler);
+  Future<dynamic> speak(String text);
+  Future<dynamic> stop();
+}
+
+class DefaultNativeTts implements INativeTts {
+  final FlutterTts _tts;
+  DefaultNativeTts([FlutterTts? tts]) : _tts = tts ?? FlutterTts();
+
+  @override
+  Future<dynamic> setLanguage(String language) => _tts.setLanguage(language);
+
+  @override
+  Future<dynamic> setPitch(double pitch) => _tts.setPitch(pitch);
+
+  @override
+  Future<dynamic> setSpeechRate(double rate) => _tts.setSpeechRate(rate);
+
+  @override
+  void setCompletionHandler(void Function() handler) =>
+      _tts.setCompletionHandler(handler);
+
+  @override
+  void setCancelHandler(void Function() handler) =>
+      _tts.setCancelHandler(handler);
+
+  @override
+  void setErrorHandler(void Function(dynamic) handler) =>
+      _tts.setErrorHandler(handler);
+
+  @override
+  Future<dynamic> speak(String text) => _tts.speak(text);
+
+  @override
+  Future<dynamic> stop() => _tts.stop();
+}
+
+// ── Pipeline Data Classes ────────────────────────────────────
+
+class _ChunkAudioResult {
+  final Uint8List? bytes;
+  final bool failed;
+  final String? error;
+
+  const _ChunkAudioResult({
+    this.bytes,
+    this.failed = false,
+    this.error,
+  });
+}
+
+class _PreparedChunk {
+  final int index;
+  final String cleanText;
+  final Future<_ChunkAudioResult> audioFuture;
+
+  _PreparedChunk(this.index, this.cleanText, this.audioFuture);
+}
+
+// ── Voice Service Implementation ─────────────────────────────
+
 class VoiceService {
   final SettingsService _settingsService;
   final FishAudioService _fishAudioService;
-  final stt.SpeechToText _speechRecognizer;
-  final AudioPlayer _audioPlayer;
-  final FlutterTts _flutterTts;
+  final ISpeechRecognizer _speechRecognizer;
+  final IAudioPlayer _audioPlayer;
+  final INativeTts _flutterTts;
 
   VoiceState _state = VoiceState.idle;
   VoiceState get state => _state;
@@ -35,29 +220,39 @@ class VoiceService {
 
   VoiceNoticeCallback? onNotice;
 
-  // ── STT State ──────────────────────────────────────────────
+  // ── STT Listening State ─────────────────────────────────────
   bool _isHolding = false;
+  bool _isListeningCancelled = false;
   bool _isSttInitialized = false;
   String _accumulatedTranscript = '';
   String _activePartialTranscript = '';
   void Function(String transcript)? _onPartialTranscript;
 
-  // ── TTS Queue & Playback State ──────────────────────────────
-  bool _isCancelled = false;
+  // ── Playback State & Concurrency ────────────────────────────
+  bool _isPlaybackCancelled = false;
+  int _playbackGeneration = 0;
   Completer<void>? _currentPlaybackCompleter;
   StreamSubscription? _playerCompleteSub;
 
   VoiceService({
     SettingsService? settingsService,
     FishAudioService? fishAudioService,
-    stt.SpeechToText? speechRecognizer,
-    AudioPlayer? audioPlayer,
-    FlutterTts? flutterTts,
+    dynamic speechRecognizer,
+    dynamic audioPlayer,
+    dynamic flutterTts,
   })  : _settingsService = settingsService ?? SettingsService(),
         _fishAudioService = fishAudioService ?? FishAudioService(),
-        _speechRecognizer = speechRecognizer ?? stt.SpeechToText(),
-        _audioPlayer = audioPlayer ?? AudioPlayer(),
-        _flutterTts = flutterTts ?? FlutterTts() {
+        _speechRecognizer = speechRecognizer is ISpeechRecognizer
+            ? speechRecognizer
+            : DefaultSpeechRecognizer(
+                speechRecognizer is stt.SpeechToText ? speechRecognizer : null),
+        _audioPlayer = audioPlayer is IAudioPlayer
+            ? audioPlayer
+            : DefaultAudioPlayer(
+                audioPlayer is AudioPlayer ? audioPlayer : null),
+        _flutterTts = flutterTts is INativeTts
+            ? flutterTts
+            : DefaultNativeTts(flutterTts is FlutterTts ? flutterTts : null) {
     _initAudioPlayer();
   }
 
@@ -84,14 +279,13 @@ class VoiceService {
       _isSttInitialized = await _speechRecognizer.initialize(
         onError: (SpeechRecognitionError error) {
           debugPrint('[VoiceService] STT error: ${error.errorMsg}');
-          // If listening stopped prematurely while user is still holding, restart
-          if (_isHolding && !_isCancelled) {
+          if (_isHolding && !_isListeningCancelled) {
             _restartListening();
           }
         },
         onStatus: (status) {
           debugPrint('[VoiceService] STT status: $status');
-          if (status == 'notListening' && _isHolding && !_isCancelled) {
+          if (status == 'notListening' && _isHolding && !_isListeningCancelled) {
             _restartListening();
           }
         },
@@ -105,17 +299,21 @@ class VoiceService {
   }
 
   /// Starts listening when user presses and holds the mic button.
+  /// Interrupts ongoing playback without cancelling listening state.
   Future<bool> startListening({
     void Function(String transcript)? onPartial,
   }) async {
     _isHolding = true;
-    _isCancelled = false;
+    _isListeningCancelled = false;
     _accumulatedTranscript = '';
     _activePartialTranscript = '';
     _onPartialTranscript = onPartial;
 
-    // Interrupt any ongoing speech playback
+    // Barge-in: interrupt any previous playback cleanly without setting _isListeningCancelled
     await stopPlayback();
+
+    // Connection warm-up: pre-warm Fish connection while user is speaking
+    _warmupFishConnection();
 
     final ok = await initSpeech();
     if (!ok) {
@@ -123,13 +321,23 @@ class VoiceService {
       return false;
     }
 
+    if (!_isHolding || _isListeningCancelled) return false;
+
     setState(VoiceState.listening);
     await _startRecognizerSession();
     return true;
   }
 
+  void _warmupFishConnection() {
+    _settingsService.getFishApiKey().then((key) {
+      if (key.trim().isNotEmpty) {
+        _fishAudioService.warmup(apiKey: key.trim());
+      }
+    }).catchError((_) {});
+  }
+
   Future<void> _startRecognizerSession() async {
-    if (!_isHolding || _isCancelled) return;
+    if (!_isHolding || _isListeningCancelled) return;
 
     final lang = await _settingsService.getSttLanguage();
     final preferOffline =
@@ -138,7 +346,13 @@ class VoiceService {
     try {
       await _speechRecognizer.listen(
         onResult: (result) {
-          _activePartialTranscript = result.recognizedWords;
+          String text = '';
+          try {
+            text = (result as dynamic).recognizedWords?.toString() ?? '';
+          } catch (_) {
+            text = result?.toString() ?? '';
+          }
+          _activePartialTranscript = text;
           final full = _combineTranscripts(
               _accumulatedTranscript, _activePartialTranscript);
           _onPartialTranscript?.call(full);
@@ -158,26 +372,32 @@ class VoiceService {
   }
 
   void _restartListening() {
-    if (!_isHolding || _isCancelled) return;
+    if (!_isHolding || _isListeningCancelled) return;
     if (_activePartialTranscript.trim().isNotEmpty) {
       _accumulatedTranscript = _combineTranscripts(
           _accumulatedTranscript, _activePartialTranscript.trim());
       _activePartialTranscript = '';
     }
     Timer(const Duration(milliseconds: 150), () {
-      if (_isHolding && !_isCancelled) {
+      if (_isHolding && !_isListeningCancelled) {
         _startRecognizerSession();
       }
     });
   }
 
-  String _combineTranscripts(String prefix, String current) {
-    final p = prefix.trim();
-    final c = current.trim();
-    if (p.isEmpty) return c;
-    if (c.isEmpty) return p;
-    return '$p $c';
-  }
+  /// Join a recognizer session's text onto what earlier sessions produced.
+  ///
+  /// Hold-to-talk restarts the recognizer whenever a session ends, and Android
+  /// routinely redelivers words the previous session already reported. Joining
+  /// with a plain space therefore stuttered the whole utterance back —
+  /// "so what you think of that so what you think of that" — and that doubled
+  /// text was what got sent to the model.
+  ///
+  /// Overlap is matched on words rather than characters so a splice can never
+  /// land mid-word, and compared without case or punctuation because the
+  /// recognizer re-punctuates as it gains confidence.
+  String _combineTranscripts(String prefix, String current) =>
+      combineTranscripts(prefix, current);
 
   /// Called when the user releases the mic button to finalize speech.
   Future<String> stopListening() async {
@@ -206,7 +426,7 @@ class VoiceService {
   /// Called when the user slides finger away to cancel the voice input.
   Future<void> cancelListening() async {
     _isHolding = false;
-    _isCancelled = true;
+    _isListeningCancelled = true;
     _accumulatedTranscript = '';
     _activePartialTranscript = '';
     try {
@@ -217,9 +437,16 @@ class VoiceService {
 
   // ── Speech Synthesis (TTS & Fish Audio) ─────────────────────
 
-  /// Barge-in: stops audio immediately, clears queue, and resets state.
+  /// Barge-in: stops audio immediately, invalidates in-flight queue, and resets state.
   Future<void> stopPlayback() async {
-    _isCancelled = true;
+    _isPlaybackCancelled = true;
+    _playbackGeneration++;
+    // Kill the network leg too. Raising the generation only made us ignore the
+    // reply; the request itself kept running, kept the connection busy, and on
+    // the free tier still counted against the character cap.
+    try {
+      _fishAudioService.abortInFlight();
+    } catch (_) {}
     try {
       await _audioPlayer.stop();
     } catch (_) {}
@@ -235,8 +462,9 @@ class VoiceService {
     }
   }
 
-  /// Synthesizes and plays a list of speakable text chunks sequentially,
-  /// prefetching chunk N+1 while chunk N is playing to minimize latency.
+  /// Synthesizes and plays a stream of speakable text chunks with real concurrent
+  /// prefetch pipeline: pre-synthesizes up to 2 chunks ahead while current is playing,
+  /// plays strictly in order, and gracefully falls back on error without crashing.
   Future<void> speakChunks(
     Stream<String> textStream, {
     bool? overrideSpeakReplies,
@@ -245,66 +473,181 @@ class VoiceService {
         overrideSpeakReplies ?? await _settingsService.getSpeakReplies();
     if (!speakAllowed) return;
 
-    _isCancelled = false;
+    _playbackGeneration++;
+    final currentGen = _playbackGeneration;
+    _isPlaybackCancelled = false;
     setState(VoiceState.speaking);
 
     final fishKey = await _settingsService.getFishApiKey();
     final voiceId = await _settingsService.getFishVoiceId();
     final fishModel = await _settingsService.getFishModel();
+    final speechSpeed = await _settingsService.getSpeechSpeed();
     final fallbackAllowed =
         await _settingsService.getFallbackToPhoneVoice();
     final isCapReached = await _settingsService.isFishDailyCapReached();
 
     bool useFish = fishKey.trim().isNotEmpty && !isCapReached;
 
-    // Buffer LLM stream into speakable chunks
     final chunkStream = _bufferStreamIntoSpeechChunks(textStream);
 
-    // Pipeline: sequentially play each chunk
-    await for (final chunk in chunkStream) {
-      if (_isCancelled) break;
-      final clean = sanitizeTextForSpeech(chunk);
-      if (clean.isEmpty) continue;
+    final preparedChunks = <_PreparedChunk>[];
+    bool streamFinished = false;
+
+    int currentlyPlayingIndex = 0;
+    int nextChunkToSynthesizeIndex = 0;
+
+    // Background producer: buffers chunks and starts synthesis up to 2 ahead
+    void startProducer() async {
+      try {
+        await for (final rawChunk in chunkStream) {
+          if (_isPlaybackCancelled || currentGen != _playbackGeneration) break;
+          final clean = sanitizeTextForSpeech(rawChunk);
+          if (clean.isEmpty) continue;
+
+          final chunkIndex = nextChunkToSynthesizeIndex++;
+
+          // Concurrency limit: wait if prefetch is already 2 chunks ahead of playing
+          while ((chunkIndex - currentlyPlayingIndex) > 2 &&
+              !_isPlaybackCancelled &&
+              currentGen == _playbackGeneration) {
+            await Future.delayed(const Duration(milliseconds: 25));
+          }
+
+          if (_isPlaybackCancelled || currentGen != _playbackGeneration) break;
+
+          Future<_ChunkAudioResult> audioFuture;
+          if (useFish) {
+            audioFuture = _synthesizeFishChunk(
+              apiKey: fishKey,
+              cleanText: clean,
+              voiceId: voiceId,
+              model: fishModel,
+              speed: speechSpeed,
+              fallbackAllowed: fallbackAllowed,
+              onDisableFish: () => useFish = false,
+            );
+          } else {
+            audioFuture = Future.value(const _ChunkAudioResult());
+          }
+
+          preparedChunks.add(_PreparedChunk(chunkIndex, clean, audioFuture));
+        }
+      } catch (e) {
+        debugPrint('[VoiceService] Stream chunking error: $e');
+      } finally {
+        streamFinished = true;
+      }
+    }
+
+    startProducer();
+
+    // Foreground consumer: sequentially plays chunks in strict arrival order
+    int playIndex = 0;
+    while (!_isPlaybackCancelled && currentGen == _playbackGeneration) {
+      if (playIndex >= preparedChunks.length) {
+        if (streamFinished) break;
+        // Wait for more chunks to be yielded by producer
+        await Future.delayed(const Duration(milliseconds: 25));
+        continue;
+      }
+
+      final item = preparedChunks[playIndex];
+      currentlyPlayingIndex = item.index;
+
+      final audioResult = await item.audioFuture;
+      if (_isPlaybackCancelled || currentGen != _playbackGeneration) break;
 
       bool chunkPlayed = false;
-
-      if (useFish) {
+      if (useFish &&
+          !audioResult.failed &&
+          audioResult.bytes != null &&
+          audioResult.bytes!.isNotEmpty) {
         try {
-          final audioBytes = await _fishAudioService.synthesize(
-            apiKey: fishKey,
-            text: clean,
-            voiceId: voiceId,
-            model: fishModel,
-          );
-
-          if (_isCancelled) break;
-
-          if (audioBytes.isNotEmpty) {
-            await _settingsService.recordFishUsage(clean.length);
-            await _playAudioBytes(audioBytes);
-            chunkPlayed = true;
-          }
+          await _playAudioBytes(audioResult.bytes!);
+          chunkPlayed = true;
         } catch (e) {
-          debugPrint('[VoiceService] Fish Audio failed on chunk: $e');
-          // If auth or credits fail, disable Fish Audio for the remainder of this message
-          useFish = false;
-          if (fallbackAllowed) {
-            onNotice?.call(
-                'Fish Audio unavailable ($e). Falling back to system voice.');
-          } else {
-            onNotice?.call('Fish Audio failed: $e');
-          }
+          debugPrint('[VoiceService] Audio playback error: $e');
         }
       }
 
-      if (!chunkPlayed && fallbackAllowed && !_isCancelled) {
-        await _playNativeTts(clean);
+      // If Fish failed or returned empty bytes, use native fallback TTS
+      if (!chunkPlayed &&
+          fallbackAllowed &&
+          !_isPlaybackCancelled &&
+          currentGen == _playbackGeneration) {
+        await _playNativeTts(item.cleanText);
       }
+
+      playIndex++;
     }
 
-    if (!_isCancelled && _state == VoiceState.speaking) {
+    if (!_isPlaybackCancelled &&
+        currentGen == _playbackGeneration &&
+        _state == VoiceState.speaking) {
       setState(VoiceState.idle);
     }
+  }
+
+  Future<_ChunkAudioResult> _synthesizeFishChunk({
+    required String apiKey,
+    required String cleanText,
+    required String voiceId,
+    required String model,
+    required double speed,
+    required bool fallbackAllowed,
+    required VoidCallback onDisableFish,
+  }) async {
+    try {
+      final audioBytes = await _fishAudioService.synthesize(
+        apiKey: apiKey,
+        text: cleanText,
+        voiceId: voiceId,
+        model: model,
+        speed: speed,
+      );
+
+      if (audioBytes.isNotEmpty) {
+        await _settingsService.recordFishUsage(cleanText.length);
+        return _ChunkAudioResult(bytes: audioBytes);
+      }
+      return const _ChunkAudioResult(failed: true);
+    } catch (e) {
+      final friendlyErr = sanitizeErrorMessage(e, apiKey);
+      debugPrint('[VoiceService] Fish Audio failed on chunk: $friendlyErr');
+      onDisableFish();
+      if (fallbackAllowed) {
+        onNotice?.call(
+            'Fish Audio unavailable ($friendlyErr). Falling back to system voice.');
+      } else {
+        onNotice?.call('Fish Audio failed: $friendlyErr');
+      }
+      return _ChunkAudioResult(failed: true, error: friendlyErr);
+    }
+  }
+
+  /// User-friendly, safe error message formatter that strips API keys and secrets.
+  static String sanitizeErrorMessage(dynamic error, [String? secretKey]) {
+    var msg = error.toString().replaceFirst('Exception: ', '');
+    if (secretKey != null && secretKey.trim().isNotEmpty) {
+      msg = msg.replaceAll(secretKey.trim(), '[REDACTED]');
+    }
+    msg = msg.replaceAll(
+      RegExp(r'(?:Bearer\s+|api[_-]?key[:=]\s*)[a-zA-Z0-9_\-\.]{8,}', caseSensitive: false),
+      '[REDACTED]',
+    );
+    if (msg.contains('401') || msg.contains('403')) {
+      return 'Authentication failed (401). Check Fish Audio key in Settings.';
+    }
+    if (msg.contains('402')) {
+      return 'Fish Audio credits exhausted (402).';
+    }
+    if (msg.contains('429')) {
+      return 'Rate limit reached (429).';
+    }
+    if (msg.contains('SocketException') || msg.contains('Network is unreachable')) {
+      return 'Network connection error.';
+    }
+    return msg;
   }
 
   /// Speaks a single complete text response.
@@ -318,7 +661,7 @@ class VoiceService {
 
   /// Plays MP3 audio bytes sequentially.
   Future<void> _playAudioBytes(Uint8List bytes) async {
-    if (_isCancelled) return;
+    if (_isPlaybackCancelled) return;
     _currentPlaybackCompleter = Completer<void>();
 
     try {
@@ -349,7 +692,7 @@ class VoiceService {
 
   /// Plays text using FlutterTts native Android voice.
   Future<void> _playNativeTts(String text) async {
-    if (_isCancelled) return;
+    if (_isPlaybackCancelled) return;
     _currentPlaybackCompleter = Completer<void>();
 
     try {
@@ -397,7 +740,7 @@ class VoiceService {
     var sentCount = 0;
 
     await for (final token in tokenStream) {
-      if (_isCancelled) break;
+      if (_isPlaybackCancelled) break;
       buffer += token;
 
       // Check for complete sentence
@@ -409,20 +752,6 @@ class VoiceService {
           sentCount++;
           yield chunk;
           continue;
-        }
-      }
-
-      // Check for early speech start on first sentence
-      if (sentCount == 0) {
-        final earlyCut = findEarlySpeechBoundary(buffer, sentCount);
-        if (earlyCut > 0) {
-          final chunk = buffer.substring(0, earlyCut).trim();
-          buffer = buffer.substring(earlyCut).trimLeft();
-          if (chunk.isNotEmpty) {
-            sentCount++;
-            yield chunk;
-            continue;
-          }
         }
       }
 
@@ -453,7 +782,7 @@ class VoiceService {
 
     // Flush any remaining buffer
     final remaining = buffer.trim();
-    if (remaining.isNotEmpty && !_isCancelled) {
+    if (remaining.isNotEmpty && !_isPlaybackCancelled) {
       yield remaining;
     }
   }

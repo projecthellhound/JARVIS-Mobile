@@ -9,17 +9,30 @@ class ChatMessage {
   final String role; // 'user' or 'assistant'
   final String content;
   final DateTime timestamp;
+  final String? modelTier; // 'fast' or 'deep'
+
+  /// True when the operator cut this answer short.
+  ///
+  /// A half-delivered reply is not the same artefact as a finished one. It was
+  /// previously stored as an ordinary assistant message, so the transcript
+  /// claimed J.A.R.V.I.S. had said things it never got to say, and that text
+  /// then went back into the model as context on the next turn.
+  final bool interrupted;
 
   ChatMessage({
     required this.role,
     required this.content,
     DateTime? timestamp,
+    this.modelTier,
+    this.interrupted = false,
   }) : timestamp = timestamp ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
         'role': role,
         'content': content,
         'timestamp': timestamp.toIso8601String(),
+        if (modelTier != null) 'modelTier': modelTier,
+        if (interrupted) 'interrupted': true,
       };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
@@ -28,6 +41,8 @@ class ChatMessage {
         timestamp: json['timestamp'] != null
             ? DateTime.tryParse(json['timestamp'] as String)
             : null,
+        modelTier: json['modelTier'] as String?,
+        interrupted: json['interrupted'] as bool? ?? false,
       );
 }
 
@@ -48,6 +63,7 @@ class SettingsService {
   // Voice & Speech synthesis preferences
   static const String _prefFishVoiceId = 'fish_voice_id';
   static const String _prefFishModel = 'fish_model';
+  static const String _prefSpeechSpeed = 'speech_speed';
   static const String _prefSpeakReplies = 'speak_replies';
   static const String _prefFallbackToPhoneVoice = 'fallback_to_phone_voice';
   static const String _prefSttLanguage = 'stt_language';
@@ -61,6 +77,7 @@ class SettingsService {
   static const String _prefRoutingMode = 'routing_mode';
   static const String _prefFastModel = 'fast_model';
   static const String _prefDeepModel = 'deep_model';
+  static const String _prefModelsRejectingExtra = 'models_rejecting_extra_fields';
 
   final FlutterSecureStorage _secureStorage;
   SharedPreferences? _prefs;
@@ -113,6 +130,21 @@ class SettingsService {
   Future<void> setFishVoiceId(String id) async {
     final prefs = await _getPrefs();
     await prefs.setString(_prefFishVoiceId, id.trim());
+  }
+
+  /// Speech rate sent to Fish Audio as `prosody.speed`.
+  Future<double> getSpeechSpeed() async {
+    final prefs = await _getPrefs();
+    final stored = prefs.getDouble(_prefSpeechSpeed) ?? kDefaultSpeechSpeed;
+    return stored.clamp(kMinSpeechSpeed, kMaxSpeechSpeed);
+  }
+
+  Future<void> setSpeechSpeed(double speed) async {
+    final prefs = await _getPrefs();
+    await prefs.setDouble(
+      _prefSpeechSpeed,
+      speed.clamp(kMinSpeechSpeed, kMaxSpeechSpeed),
+    );
   }
 
   Future<String> getFishModel() async {
@@ -222,14 +254,43 @@ class SettingsService {
     return prefs.getString(_prefProvider) ?? 'nvidia';
   }
 
+  /// Switch provider, carrying its URL, model and vendor extras across.
+  ///
+  /// Picking a provider is meant to be the whole job — the operator supplies a
+  /// key, not a URL — so anything they never hand-edited is re-derived from the
+  /// new preset. Hand-written values are left alone.
   Future<void> setProvider(String provider) async {
     final prefs = await _getPrefs();
+    final previousId = prefs.getString(_prefProvider) ?? 'nvidia';
     await prefs.setString(_prefProvider, provider);
+    if (provider == previousId) return;
+
+    final before = providerById(previousId);
+    final now = providerById(provider);
+
+    Future<void> adopt(String key, String was, String becomes) async {
+      final stored = prefs.getString(key);
+      // Untouched, or still carrying the previous provider's value.
+      if (stored == null || stored.isEmpty || stored == was) {
+        if (becomes.isEmpty) {
+          await prefs.remove(key);
+        } else {
+          await prefs.setString(key, becomes);
+        }
+      }
+    }
+
+    await adopt(_prefBaseUrl, before.baseUrl, now.baseUrl);
+    await adopt(_prefModel, before.defaultModel, now.defaultModel);
+    await adopt(_prefExtraFields, before.extraFields, now.extraFields);
   }
 
+  /// Endpoint to call, derived from the selected provider unless overridden.
   Future<String> getBaseUrl() async {
     final prefs = await _getPrefs();
-    return prefs.getString(_prefBaseUrl) ?? kDefaultBaseUrl;
+    final stored = prefs.getString(_prefBaseUrl);
+    if (stored != null && stored.trim().isNotEmpty) return stored;
+    return providerById(prefs.getString(_prefProvider) ?? 'nvidia').baseUrl;
   }
 
   Future<void> setBaseUrl(String url) async {
@@ -311,9 +372,17 @@ class SettingsService {
     await prefs.setInt(_prefMaxTokens, val);
   }
 
+  /// Extra request fields, defaulted per provider.
+  ///
+  /// `chat_template_kwargs` is an NVIDIA NIM extension. OpenAI-compatible
+  /// providers reject unknown top-level properties outright — Groq answers
+  /// `400 property 'chat_template_kwargs' is unsupported` — so sending the
+  /// NVIDIA default to them would break the very first message.
   Future<String> getExtraFields() async {
     final prefs = await _getPrefs();
-    return prefs.getString(_prefExtraFields) ?? kDefaultExtraFields;
+    final stored = prefs.getString(_prefExtraFields);
+    if (stored != null) return stored;
+    return providerById(prefs.getString(_prefProvider) ?? 'nvidia').extraFields;
   }
 
   Future<void> setExtraFields(String json) async {
@@ -377,6 +446,21 @@ class SettingsService {
   Future<void> clearHistory() async {
     final prefs = await _getPrefs();
     await prefs.remove(_prefChatHistory);
+  }
+
+  // ── Models Rejecting Extra Fields ─────────────────────────
+
+  Future<Set<String>> getModelsRejectingExtraFields() async {
+    final prefs = await _getPrefs();
+    final list = prefs.getStringList(_prefModelsRejectingExtra) ?? [];
+    return list.toSet();
+  }
+
+  Future<void> markModelRejectsExtraFields(String modelId) async {
+    final prefs = await _getPrefs();
+    final current = (prefs.getStringList(_prefModelsRejectingExtra) ?? []).toSet();
+    current.add(modelId.trim());
+    await prefs.setStringList(_prefModelsRejectingExtra, current.toList());
   }
 
   // ── Wipe All Data ──────────────────────────────────────────

@@ -222,6 +222,12 @@ class NvidiaApiService {
   }
 
   /// Stream completion from {base}/chat/completions with real-time SSE parsing.
+  ///
+  /// If the endpoint rejects the request because of [extraFieldsJson], the call
+  /// is retried once without it. Providers vary on what they accept here —
+  /// Groq answers `400 property 'chat_template_kwargs' is unsupported` to the
+  /// NVIDIA default — and the rejection always arrives on the status line,
+  /// before any token is yielded, so the retry cannot duplicate output.
   Stream<StreamToken> streamChat({
     required String apiKey,
     required List<ChatMessage> messages,
@@ -233,33 +239,51 @@ class NvidiaApiService {
     int maxTokens = kDefaultMaxTokens,
     String extraFieldsJson = kDefaultExtraFields,
     int maxTurns = 8,
+    void Function()? onExtrasRejected,
   }) async* {
-    final url = resolveUrl(baseUrl, '/chat/completions');
-    final body = buildRequestBody(
-      model: model,
-      messages: messages,
-      systemPrompt: systemPrompt,
-      temperature: temperature,
-      topP: topP,
-      maxTokens: maxTokens,
-      stream: true,
-      extraFieldsJson: extraFieldsJson,
-      maxTurns: maxTurns,
-    );
-
-    final request = http.Request('POST', Uri.parse(url))
-      ..headers.addAll({
-        'Authorization': 'Bearer $apiKey',
-        'Content-Type': 'application/json',
-      })
-      ..body = jsonEncode(body);
+    Future<http.StreamedResponse> send(String extras) {
+      final url = resolveUrl(baseUrl, '/chat/completions');
+      final body = buildRequestBody(
+        model: model,
+        messages: messages,
+        systemPrompt: systemPrompt,
+        temperature: temperature,
+        topP: topP,
+        maxTokens: maxTokens,
+        stream: true,
+        extraFieldsJson: extras,
+        maxTurns: maxTurns,
+      );
+      final request = http.Request('POST', Uri.parse(url))
+        ..headers.addAll({
+          'Authorization': 'Bearer $apiKey',
+          'Content-Type': 'application/json',
+        })
+        ..body = jsonEncode(body);
+      return _client.send(request);
+    }
 
     final stopwatch = Stopwatch()..start();
     http.StreamedResponse response;
     try {
-      response = await _client.send(request);
+      response = await send(extraFieldsJson);
     } catch (e) {
       throw Exception('Network connection error. Check your internet connection.');
+    }
+
+    // Retry once without the extra fields if they are what was refused. The
+    // decision is made here, before a single token is yielded, so the retry
+    // can never duplicate output.
+    final refusedExtras = (response.statusCode == 400 || response.statusCode == 422) &&
+        extraFieldsJson.trim().isNotEmpty;
+    if (refusedExtras) {
+      await response.stream.drain<void>();
+      onExtrasRejected?.call();
+      try {
+        response = await send('');
+      } catch (e) {
+        throw Exception('Network connection error. Check your internet connection.');
+      }
     }
 
     if (response.statusCode != 200) {
@@ -347,6 +371,9 @@ class NvidiaApiService {
         model: modelId,
         maxTokens: 256,
         extraFieldsJson: extraJson,
+        // streamChat transparently drops the extras and retries when a model
+        // refuses them; surface that so the results table can flag it.
+        onExtrasRejected: () => retriedWithoutExtra = true,
       )) {
         tokenCount++;
 
@@ -388,27 +415,13 @@ class NvidiaApiService {
     try {
       await runAttempt(extraFieldsJson);
     } catch (e) {
-      final errStr = e.toString();
-      // Retry once without chat_template_kwargs if 400 or 422 rejected
-      if (extraFieldsJson.isNotEmpty && (errStr.contains('400') || errStr.contains('422'))) {
-        try {
-          retriedWithoutExtra = true;
-          visibleBuffer = '';
-          inReasoningTag = false;
-          await runAttempt('');
-        } catch (e2) {
-          return SpeedTestResult(
-            modelId: modelId,
-            error: e2.toString().replaceFirst('Exception: ', ''),
-            retriedWithoutExtra: true,
-          );
-        }
-      } else {
-        return SpeedTestResult(
-          modelId: modelId,
-          error: errStr.replaceFirst('Exception: ', ''),
-        );
-      }
+      // The extras-rejected retry already happened inside streamChat, so
+      // anything surfacing here is a genuine failure.
+      return SpeedTestResult(
+        modelId: modelId,
+        error: e.toString().replaceFirst('Exception: ', ''),
+        retriedWithoutExtra: retriedWithoutExtra,
+      );
     }
 
     sw.stop();
