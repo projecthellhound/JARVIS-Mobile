@@ -16,9 +16,51 @@ class FishAudioException implements Exception {
 }
 
 class FishAudioService {
-  final http.Client _client;
+  http.Client _client;
+  final http.Client Function() _newClient;
 
-  FishAudioService({http.Client? client}) : _client = client ?? http.Client();
+  FishAudioService({http.Client? client, http.Client Function()? clientFactory})
+      : _newClient = clientFactory ?? http.Client.new,
+        _client = client ?? (clientFactory ?? http.Client.new)();
+
+  /// Abandon any synthesis currently on the wire.
+  ///
+  /// Closing the client aborts in-flight requests rather than letting them run
+  /// to completion and be discarded on arrival. Without this a barge-in still
+  /// paid for, waited on, and decoded audio nobody would ever hear — and on
+  /// Fish's free tier that audio is also billed against the character cap.
+  ///
+  /// The old client is always closed, then replaced, so the next turn starts
+  /// on a healthy connection.
+  void abortInFlight() {
+    final old = _client;
+    _client = _newClient();
+    try {
+      old.close();
+    } catch (_) {
+      // Already closed, or closed mid-request: both are the desired state.
+    }
+  }
+
+  /// Warms up HTTP / TLS connection in background.
+  Future<void> warmup({
+    required String apiKey,
+    String baseUrl = kDefaultFishBaseUrl,
+  }) async {
+    final trimmedKey = apiKey.trim();
+    if (trimmedKey.isEmpty) return;
+    try {
+      final uri = Uri.parse(baseUrl);
+      await _client.head(
+        uri,
+        headers: {
+          'Authorization': 'Bearer $trimmedKey',
+        },
+      ).timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Warmup is best-effort
+    }
+  }
 
   /// Synthesizes [text] using Fish Audio REST TTS endpoint.
   ///
@@ -32,6 +74,7 @@ class FishAudioService {
     String voiceId = kDefaultFishVoiceId,
     String model = kDefaultFishModel,
     String baseUrl = kDefaultFishBaseUrl,
+    double speed = kDefaultSpeechSpeed,
   }) async {
     final cleanText = sanitizeTextForSpeech(text);
     if (cleanText.isEmpty) {
@@ -50,11 +93,14 @@ class FishAudioService {
       'model': model,
     };
 
+    final clampedSpeed = speed.clamp(kMinSpeechSpeed, kMaxSpeechSpeed);
     final payload = jsonEncode({
       'text': cleanText,
       'reference_id': voiceId,
       'format': 'mp3',
       'model': model,
+      'latency': 'balanced',
+      'prosody': {'speed': clampedSpeed},
     });
 
     http.Response response;

@@ -4,6 +4,7 @@ import '../nvidia_defaults.dart';
 import '../services/nvidia_api_service.dart';
 import '../services/settings_service.dart';
 import '../theme/hud_theme.dart';
+import 'speed_test_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final SettingsService settingsService;
@@ -352,7 +353,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('SETTINGS'),
+        title: const Text('Settings'),
+        actions: [
+          // The speed test is a diagnostic, not a destination — it belongs
+          // here rather than taking a third of the app's navigation.
+          IconButton(
+            icon: const Icon(Icons.speed_outlined, color: HudTheme.textSecondary),
+            tooltip: 'Model speed test',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    SpeedTestScreen(settingsService: widget.settingsService),
+              ),
+            ),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -371,24 +386,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _provider,
                 dropdownColor: HudTheme.bgRaised,
                 isExpanded: true,
-                items: const [
-                  DropdownMenuItem(
-                    value: 'nvidia',
-                    child: Text('NVIDIA NIM (free)'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'custom',
-                    child: Text('Custom OpenAI-compatible'),
-                  ),
+                items: [
+                  for (final p in kChatProviders)
+                    DropdownMenuItem(value: p.id, child: Text(p.label)),
                 ],
                 onChanged: (val) {
                   if (val == null) return;
+                  final previous = providerById(_provider);
+                  final chosen = providerById(val);
                   setState(() {
                     _provider = val;
-                    if (val == 'nvidia') {
-                      _baseUrlCtl.text = kDefaultBaseUrl;
-                    } else {
-                      _baseUrlCtl.text = '';
+                    // Picking a provider should be the whole job: adopt its
+                    // endpoint, model and vendor extras unless the operator
+                    // typed something of their own.
+                    if (_baseUrlCtl.text.trim().isEmpty ||
+                        _baseUrlCtl.text.trim() == previous.baseUrl) {
+                      _baseUrlCtl.text = chosen.baseUrl;
+                    }
+                    if (_modelCtl.text.trim().isEmpty ||
+                        _modelCtl.text.trim() == previous.defaultModel) {
+                      _modelCtl.text = chosen.defaultModel;
+                    }
+                    if (_extraFieldsCtl.text.trim().isEmpty ||
+                        _extraFieldsCtl.text.trim() == previous.extraFields) {
+                      _extraFieldsCtl.text = chosen.extraFields;
                     }
                   });
                   _saveSettings();
@@ -425,30 +446,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'Stored securely in Android Keystore',
                 style: TextStyle(color: HudTheme.textMuted, fontSize: 11),
               ),
-              TextButton(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Get a free key from: https://build.nvidia.com')),
-                  );
-                },
-                child: const Text(
-                  'Get free key (build.nvidia.com)',
-                  style: TextStyle(color: HudTheme.cyan, fontSize: 11),
+              if (providerById(_provider).keyUrl.isNotEmpty)
+                TextButton(
+                  onPressed: () {
+                    final url = providerById(_provider).keyUrl;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Get a key from: $url')),
+                    );
+                  },
+                  child: Text(
+                    'Get a key (${Uri.parse(providerById(_provider).keyUrl).host})',
+                    style: const TextStyle(color: HudTheme.cyan, fontSize: 11),
+                  ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: 12),
 
-          // Base URL (editable)
-          TextField(
-            controller: _baseUrlCtl,
-            onChanged: (_) => _saveSettings(),
-            decoration: const InputDecoration(
-              labelText: 'Base URL',
-              helperText: 'Default: https://integrate.api.nvidia.com/v1',
+          // The endpoint is the app's job, not the operator's: a preset already
+          // knows where to call, so only Custom asks for a URL.
+          if (providerById(_provider).isCustom)
+            TextField(
+              controller: _baseUrlCtl,
+              onChanged: (_) => _saveSettings(),
+              decoration: const InputDecoration(
+                labelText: 'Base URL',
+                helperText: 'Any OpenAI-compatible /chat/completions endpoint',
+              ),
+            )
+          else
+            Row(
+              children: [
+                const Icon(Icons.link, size: 13, color: HudTheme.textMuted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _baseUrlCtl.text.trim().isEmpty
+                        ? providerById(_provider).baseUrl
+                        : _baseUrlCtl.text.trim(),
+                    style: const TextStyle(color: HudTheme.textMuted, fontSize: 11),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
-          ),
           const SizedBox(height: 12),
 
           // Test Connection button

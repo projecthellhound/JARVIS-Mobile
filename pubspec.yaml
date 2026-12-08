@@ -16,8 +16,19 @@ dependencies:
   speech_to_text: ^7.5.0
   flutter_tts: ^4.2.5
   audioplayers: ^6.8.1
+  web_socket_channel: ^3.0.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  stream_channel: ^2.1.4
+
+flutter:
+  # Bundles the MaterialIcons font. Without this the app still builds and runs,
+  # but every Icons.* glyph renders as an empty tofu box — including the mic
+  # button and the whole bottom navigation bar.
+  uses-material-design: true
+
+  shaders:
+    - shaders/jarvis_core.frag

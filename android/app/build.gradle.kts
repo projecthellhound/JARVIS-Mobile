@@ -1,8 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Release signing credentials, kept out of the repository.
+//
+// android/key.properties and the keystore it points at are gitignored. When
+// they are absent — a fresh clone, or CI without the secret — the release
+// build falls back to the debug key so the project still builds, but that
+// output must never be published: the Android debug key ships inside every
+// SDK, so anyone could sign an update over an app distributed with it.
+val keystoreProperties = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val hasReleaseSigning = keystoreProperties.getProperty("storeFile") != null &&
+        file(keystoreProperties.getProperty("storeFile")).exists()
 
 android {
     namespace = "com.projecthellhound.jarvis_mobile"
@@ -29,11 +45,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                // Buildable without the secret, but not publishable. build_apk.sh
+                // checks the signer and refuses to produce a shareable artefact.
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

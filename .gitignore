@@ -58,3 +58,6 @@ walkthrough.md
 task.md
 implementation_plan.md
 .metadata
+
+# Shareable APK output from build_apk.sh
+dist/
