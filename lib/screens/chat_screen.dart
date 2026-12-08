@@ -530,22 +530,10 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
           appBar: _buildAppBar(),
           body: Column(
             children: [
-              // Message feed
-              Expanded(
-                child: _messages.isEmpty && _streamBuffer.isEmpty
-                    ? _buildEmptyState()
-                    : ListView.builder(
-                        controller: _scrollCtl,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        itemCount: _messages.length + (_isStreaming ? 1 : 0),
-                        itemBuilder: (ctx, i) {
-                          if (i < _messages.length) {
-                            return _buildBubble(_messages[i]);
-                          }
-                          return _buildStreamingBubble(_streamBuffer);
-                        },
-                      ),
-              ),
+              // Conversation region. The core lives in here rather than above
+              // the whole screen, so it can travel without ever colliding with
+              // the controls below.
+              Expanded(child: _buildConversationArea()),
 
               // Bottom control area (voice-first or keyboard)
               _voiceMode
@@ -606,33 +594,106 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     return CoreState.idle;
   }
 
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          JarvisCoreShader(
-            size: 200,
-            state: _coreState,
-            audioEnergy: _voiceService.state == VoiceState.speaking ? 0.6 : 0.0,
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'J.A.R.V.I.S. READY',
-            style: TextStyle(
-              color: HudTheme.cyan,
-              letterSpacing: 2,
-              fontWeight: FontWeight.w600,
-              fontSize: 14,
+  /// True once there is anything to show in the transcript.
+  bool get _conversationStarted =>
+      _messages.isNotEmpty || _streamBuffer.isNotEmpty;
+
+  /// Size of the core at rest and once a conversation is under way.
+  static const double _coreLarge = 200;
+  static const double _coreSmall = 68;
+
+  /// The conversation, with the core travelling across it.
+  ///
+  /// The core is built exactly once and merely repositioned. Rendering it in
+  /// two places and swapping visibility would discard the shader's state on
+  /// every transition — the plasma would jump rather than carry on churning —
+  /// and would briefly run two copies of a per-pixel shader at once.
+  Widget _buildConversationArea() {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final started = _conversationStarted;
+        final size = started ? _coreSmall : _coreLarge;
+
+        // Centred at rest; tucked into the bottom-left corner once the
+        // transcript needs the room.
+        final left = started ? 12.0 : (box.maxWidth - size) / 2;
+        final top = started
+            ? box.maxHeight - size - 8
+            : (box.maxHeight - size) / 2 - 36;
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: started
+                  ? ListView.builder(
+                      controller: _scrollCtl,
+                      padding: const EdgeInsets.only(
+                        left: 14,
+                        right: 14,
+                        top: 12,
+                        // Keep the last message clear of the core.
+                        bottom: _coreSmall + 16,
+                      ),
+                      itemCount: _messages.length + (_isStreaming ? 1 : 0),
+                      itemBuilder: (ctx, i) {
+                        if (i < _messages.length) {
+                          return _buildBubble(_messages[i]);
+                        }
+                        return _buildStreamingBubble(_streamBuffer);
+                      },
+                    )
+                  : const SizedBox.expand(),
             ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'At your service, Sir.',
-            style: TextStyle(color: HudTheme.textSecondary, fontSize: 13),
-          ),
-        ],
-      ),
+
+            // The greeting belongs to the resting state only.
+            Positioned(
+              left: 0,
+              right: 0,
+              top: (box.maxHeight + _coreLarge) / 2 - 20,
+              child: AnimatedOpacity(
+                opacity: started ? 0 : 1,
+                duration: const Duration(milliseconds: 280),
+                child: const IgnorePointer(
+                  child: Column(
+                    children: [
+                      Text(
+                        'J.A.R.V.I.S.',
+                        style: TextStyle(color: HudTheme.cyan, fontSize: 15),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'At your service, Sir.',
+                        style: TextStyle(
+                            color: HudTheme.textSecondary, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 620),
+              curve: Curves.easeInOutCubic,
+              left: left,
+              top: top,
+              width: size,
+              height: size,
+              child: IgnorePointer(
+                child: JarvisCoreShader(
+                  // Stable identity across the move, so the widget is carried
+                  // rather than rebuilt.
+                  key: const ValueKey('jarvis-core'),
+                  size: size,
+                  state: _coreState,
+                  audioEnergy:
+                      _voiceService.state == VoiceState.speaking ? 0.6 : 0.0,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
