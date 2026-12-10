@@ -8,6 +8,8 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../nvidia_defaults.dart';
 import 'fish_audio_service.dart';
+import 'fish_audio_stream_service.dart';
+import 'pcm_player.dart';
 import 'settings_service.dart';
 
 /// Join a recognizer session's text onto what earlier sessions produced.
@@ -229,19 +231,39 @@ class VoiceService {
   void Function(String transcript)? _onPartialTranscript;
 
   // ── Playback State & Concurrency ────────────────────────────
+  /// Continuous PCM sink for the streaming voice route.
+  final PcmPlayer _pcmPlayer = PcmPlayer();
+
   bool _isPlaybackCancelled = false;
   int _playbackGeneration = 0;
   Completer<void>? _currentPlaybackCompleter;
   StreamSubscription? _playerCompleteSub;
 
+  /// Builds the live-socket client for a turn.
+  ///
+  /// Injectable so tests can exercise the streaming route, and the fallback
+  /// to it, without opening a real socket or standing up an audio device.
+  final FishAudioStreamService Function() _streamServiceFactory;
+
+  /// When the streaming route stood down after a failure.
+  DateTime? _streamingDownUntil;
+
+  bool get _streamingWorthTrying {
+    final until = _streamingDownUntil;
+    return until == null || DateTime.now().isAfter(until);
+  }
+
   VoiceService({
     SettingsService? settingsService,
     FishAudioService? fishAudioService,
+    FishAudioStreamService Function()? streamServiceFactory,
     dynamic speechRecognizer,
     dynamic audioPlayer,
     dynamic flutterTts,
   })  : _settingsService = settingsService ?? SettingsService(),
         _fishAudioService = fishAudioService ?? FishAudioService(),
+        _streamServiceFactory =
+            streamServiceFactory ?? FishAudioStreamService.new,
         _speechRecognizer = speechRecognizer is ISpeechRecognizer
             ? speechRecognizer
             : DefaultSpeechRecognizer(
@@ -448,6 +470,11 @@ class VoiceService {
       _fishAudioService.abortInFlight();
     } catch (_) {}
     try {
+      // Discards whatever is still buffered. Letting it drain would keep
+      // J.A.R.V.I.S. talking for seconds after the operator cut him off.
+      await _pcmPlayer.stop();
+    } catch (_) {}
+    try {
       await _audioPlayer.stop();
     } catch (_) {}
     try {
@@ -465,6 +492,88 @@ class VoiceService {
   /// Synthesizes and plays a stream of speakable text chunks with real concurrent
   /// prefetch pipeline: pre-synthesizes up to 2 chunks ahead while current is playing,
   /// plays strictly in order, and gracefully falls back on error without crashing.
+  /// Speak by streaming text in and PCM out over one open socket.
+  ///
+  /// Returns false if the route could not be taken at all, so the caller can
+  /// fall back rather than leave the operator in silence. Once audio has
+  /// started it returns true even on a later error: cutting to a second,
+  /// different-sounding voice mid-sentence is worse than stopping.
+  Future<bool> _speakStreaming({
+    required Stream<String> textStream,
+    required String apiKey,
+    required String voiceId,
+    required String model,
+    required double speed,
+    required int generation,
+    required List<String> consumed,
+  }) async {
+    final socket = _streamServiceFactory();
+    final player = _pcmPlayer;
+    var heardAudio = false;
+
+    bool stale() => _isPlaybackCancelled || generation != _playbackGeneration;
+
+    try {
+      if (!await player.beginTurn()) return false;
+
+      final audio = socket.start(
+        apiKey: apiKey,
+        voiceId: voiceId,
+        model: model,
+        speed: speed,
+      );
+
+      // Pump text in as the model produces it. Deliberately not awaited: the
+      // audio stream below must be consumed at the same time, which is the
+      // whole point of the exercise.
+      var spoken = 0;
+      final pumping = () async {
+        try {
+          await for (final chunk in textStream) {
+            // Recorded so a failure here does not cost the fallback its text:
+            // a Dart stream can only be listened to once, and without this the
+            // REST route would inherit an empty one and say nothing at all.
+            consumed.add(chunk);
+            if (stale()) break;
+            final clean = sanitizeTextForSpeech(chunk);
+            if (clean.isEmpty) continue;
+            spoken += clean.length;
+            socket.pushText(clean);
+            socket.flush();
+          }
+        } finally {
+          if (!stale()) socket.finish();
+        }
+      }();
+
+      await for (final chunk in audio) {
+        if (stale()) {
+          socket.abort();
+          await player.stop();
+          return true;
+        }
+        heardAudio = true;
+        await player.feed(chunk.pcm);
+      }
+
+      await pumping;
+      if (stale()) return true;
+
+      player.endOfSpeech();
+      await player.waitUntilDone();
+      if (spoken > 0) await _settingsService.recordFishUsage(spoken);
+      if (!stale() && _state == VoiceState.speaking) setState(VoiceState.idle);
+      return true;
+    } catch (e) {
+      debugPrint('[VoiceService] streaming voice failed: $e');
+      await player.stop();
+      // Only worth retrying by another route if nothing was ever heard.
+      return heardAudio;
+    } finally {
+      socket.dispose();
+    }
+  }
+
   Future<void> speakChunks(
     Stream<String> textStream, {
     bool? overrideSpeakReplies,
@@ -486,9 +595,41 @@ class VoiceService {
         await _settingsService.getFallbackToPhoneVoice();
     final isCapReached = await _settingsService.isFishDailyCapReached();
 
+    // Preferred route: stream text into Fish's live socket and play the PCM
+    // as it lands, so synthesis overlaps generation instead of following it.
+    // Falls through to the per-chunk REST path below when the socket cannot
+    // be established — a long-lived connection on a mobile network is not
+    // something to depend on without a way back.
+    var remainingText = textStream;
+    if (fishKey.trim().isNotEmpty && !isCapReached && _streamingWorthTrying) {
+      final consumed = <String>[];
+      final streamed = await _speakStreaming(
+        textStream: textStream,
+        apiKey: fishKey,
+        voiceId: voiceId,
+        model: fishModel,
+        speed: speechSpeed,
+        generation: currentGen,
+        consumed: consumed,
+      );
+      if (streamed) return;
+      // Opening the socket costs time, and a network that refused it once will
+      // usually refuse it again. Stand down briefly rather than making every
+      // reply wait on the same failure before falling back.
+      _streamingDownUntil = DateTime.now().add(const Duration(minutes: 2));
+      // Replay whatever the failed attempt swallowed, then carry on with the
+      // rest, so the fallback speaks the whole answer rather than its tail.
+      remainingText = consumed.isEmpty
+          ? textStream
+          : () async* {
+              yield* Stream<String>.fromIterable(consumed);
+              yield* textStream;
+            }();
+    }
+
     bool useFish = fishKey.trim().isNotEmpty && !isCapReached;
 
-    final chunkStream = _bufferStreamIntoSpeechChunks(textStream);
+    final chunkStream = _bufferStreamIntoSpeechChunks(remainingText);
 
     final preparedChunks = <_PreparedChunk>[];
     bool streamFinished = false;

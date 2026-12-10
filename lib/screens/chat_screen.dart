@@ -24,7 +24,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateMixin {
+class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   final List<ChatMessage> _messages = [];
   final _inputCtl = TextEditingController();
   final _scrollCtl = ScrollController();
@@ -32,6 +32,13 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
   late final VoiceService _voiceService;
   late final AnimationController _pulseController;
   late final Animation<double> _pulseAnimation;
+
+  /// How far the transcript has been pulled into view: 0 is voice-only with
+  /// the core centred, 1 is the conversation with the core parked.
+  ///
+  /// Driven by dragging the core, never by a message arriving. Speaking to
+  /// J.A.R.V.I.S. should not shove a wall of text in front of you.
+  late final AnimationController _reveal;
 
   bool _isStreaming = false;
   String _streamBuffer = '';
@@ -81,6 +88,8 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     _pulseAnimation = Tween<double>(begin: 1.0, end: 1.15).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
+
+    _reveal = AnimationController(vsync: this, value: 0);
 
     _loadHistory();
   }
@@ -516,6 +525,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     _activeApiService?.dispose();
     _ttsStreamController?.close();
     _pulseController.dispose();
+    _reveal.dispose();
     _inputCtl.dispose();
     _scrollCtl.dispose();
     super.dispose();
@@ -594,11 +604,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     return CoreState.idle;
   }
 
-  /// True once there is anything to show in the transcript.
-  bool get _conversationStarted =>
-      _messages.isNotEmpty || _streamBuffer.isNotEmpty;
-
-  /// Size of the core at rest and once a conversation is under way.
+  /// Size of the core when it owns the screen, and when it is parked.
   static const double _coreLarge = 200;
   static const double _coreSmall = 68;
 
@@ -611,89 +617,140 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
   Widget _buildConversationArea() {
     return LayoutBuilder(
       builder: (context, box) {
-        final started = _conversationStarted;
-        final size = started ? _coreSmall : _coreLarge;
+        return AnimatedBuilder(
+          animation: _reveal,
+          builder: (context, _) {
+            final t = Curves.easeInOutCubic.transform(_reveal.value);
+            final size = _coreLarge + (_coreSmall - _coreLarge) * t;
 
-        // Centred at rest; tucked into the bottom-left corner once the
-        // transcript needs the room.
-        final left = started ? 12.0 : (box.maxWidth - size) / 2;
-        final top = started
-            ? box.maxHeight - size - 8
-            : (box.maxHeight - size) / 2 - 36;
+            // Centred and commanding at rest; parked bottom-left once the
+            // operator has asked to see what was said.
+            final restLeft = (box.maxWidth - size) / 2;
+            final restTop = (box.maxHeight - size) / 2 - 36;
+            const parkedLeft = 12.0;
+            final parkedTop = box.maxHeight - size - 8;
 
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: started
-                  ? ListView.builder(
-                      controller: _scrollCtl,
-                      padding: const EdgeInsets.only(
-                        left: 14,
-                        right: 14,
-                        top: 12,
-                        // Keep the last message clear of the core.
-                        bottom: _coreSmall + 16,
-                      ),
-                      itemCount: _messages.length + (_isStreaming ? 1 : 0),
-                      itemBuilder: (ctx, i) {
-                        if (i < _messages.length) {
-                          return _buildBubble(_messages[i]);
-                        }
-                        return _buildStreamingBubble(_streamBuffer);
-                      },
-                    )
-                  : const SizedBox.expand(),
-            ),
-
-            // The greeting belongs to the resting state only.
-            Positioned(
-              left: 0,
-              right: 0,
-              top: (box.maxHeight + _coreLarge) / 2 - 20,
-              child: AnimatedOpacity(
-                opacity: started ? 0 : 1,
-                duration: const Duration(milliseconds: 280),
-                child: const IgnorePointer(
-                  child: Column(
-                    children: [
-                      Text(
-                        'J.A.R.V.I.S.',
-                        style: TextStyle(color: HudTheme.cyan, fontSize: 15),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'At your service, Sir.',
-                        style: TextStyle(
-                            color: HudTheme.textSecondary, fontSize: 13),
-                      ),
-                    ],
+            return Stack(
+              children: [
+                // The transcript fades up as the core is drawn down. It is
+                // never forced on the operator: a voice conversation stays a
+                // voice conversation until they ask to read it.
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: t < 0.5,
+                    child: Opacity(
+                      opacity: t,
+                      child: _messages.isEmpty && _streamBuffer.isEmpty
+                          ? const SizedBox.expand()
+                          : ListView.builder(
+                              controller: _scrollCtl,
+                              padding: const EdgeInsets.only(
+                                left: 14,
+                                right: 14,
+                                top: 12,
+                                // Keep the last message clear of the core.
+                                bottom: _coreSmall + 16,
+                              ),
+                              itemCount:
+                                  _messages.length + (_isStreaming ? 1 : 0),
+                              itemBuilder: (ctx, i) {
+                                if (i < _messages.length) {
+                                  return _buildBubble(_messages[i]);
+                                }
+                                return _buildStreamingBubble(_streamBuffer);
+                              },
+                            ),
+                    ),
                   ),
                 ),
-              ),
-            ),
 
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 620),
-              curve: Curves.easeInOutCubic,
-              left: left,
-              top: top,
-              width: size,
-              height: size,
-              child: IgnorePointer(
-                child: JarvisCoreShader(
-                  // Stable identity across the move, so the widget is carried
-                  // rather than rebuilt.
-                  key: const ValueKey('jarvis-core'),
-                  size: size,
-                  state: _coreState,
-                  audioEnergy:
-                      _voiceService.state == VoiceState.speaking ? 0.6 : 0.0,
+                // Greeting and the hint that the transcript is down there.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: restTop + _coreLarge + 10,
+                  child: Opacity(
+                    opacity: (1 - t * 2).clamp(0.0, 1.0),
+                    child: IgnorePointer(
+                      child: Column(
+                        children: [
+                          const Text(
+                            'At your service, Sir.',
+                            style: TextStyle(
+                                color: HudTheme.textSecondary, fontSize: 13),
+                          ),
+                          const SizedBox(height: 18),
+                          if (_messages.isNotEmpty)
+                            Column(
+                              children: [
+                                Icon(Icons.keyboard_arrow_down,
+                                    size: 18,
+                                    color: HudTheme.textMuted
+                                        .withValues(alpha: 0.7)),
+                                const Text(
+                                  'Pull down for the transcript',
+                                  style: TextStyle(
+                                      color: HudTheme.textMuted, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ],
+
+                Positioned(
+                  left: restLeft + (parkedLeft - restLeft) * t,
+                  top: restTop + (parkedTop - restTop) * t,
+                  width: size,
+                  height: size,
+                  // Dragging the core itself is what moves it, so this is the
+                  // one thing on screen that must stay hit-testable.
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: (d) {
+                      if (_messages.isEmpty && _streamBuffer.isEmpty) return;
+                      final span = box.maxHeight * 0.45;
+                      _reveal.value =
+                          (_reveal.value + d.delta.dy / span).clamp(0.0, 1.0);
+                    },
+                    onVerticalDragEnd: (d) {
+                      // Settle whichever way the gesture was already going;
+                      // a flick should not need to cross the halfway mark.
+                      final v = d.primaryVelocity ?? 0;
+                      final open = v.abs() > 250 ? v > 0 : _reveal.value > 0.5;
+                      _settleReveal(open);
+                    },
+                    onTap: () {
+                      if (_reveal.value > 0.5) _settleReveal(false);
+                    },
+                    child: JarvisCoreShader(
+                      // Stable identity across the move, so the widget is
+                      // carried rather than rebuilt.
+                      key: const ValueKey('jarvis-core'),
+                      size: size,
+                      state: _coreState,
+                      audioEnergy: _voiceService.state == VoiceState.speaking
+                          ? 0.6
+                          : 0.0,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
+    );
+  }
+
+  /// Animate the transcript open or closed.
+  void _settleReveal(bool open) {
+    _reveal.animateTo(
+      open ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -910,7 +967,11 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                   icon: Icons.keyboard_outlined,
                   tooltip: 'Type instead',
                   active: false,
-                  onPressed: () => setState(() => _voiceMode = false),
+                  onPressed: () {
+                // Choosing to type is an explicit request to read along.
+                setState(() => _voiceMode = false);
+                _settleReveal(true);
+              },
                 ),
                 const SizedBox(width: 4),
                 _edgeButton(
