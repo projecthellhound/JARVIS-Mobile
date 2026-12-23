@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.2.0-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.2.1-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,7 +41,7 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-**[Jarvis 1.2.0](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.2.0)**
+**[Jarvis 1.2.1](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.2.1)**
 
 - Review optional microphone, calendar and approximate location access on first launch or in **Settings → Permissions**.
 - Ask about rain and current conditions in a named city without sharing your location. Jarvis reads the forecast aloud.
@@ -96,7 +96,11 @@ Only direct commands from the user can launch Android activities. Model replies 
 
 ## Installation
 
-**Upgrading from 1.1.0?** Open **Jarvis → Settings → Check for updates → Download**. Open the downloaded APK and choose **Update** in Android to keep your keys and conversations. If your browser does not open, use the universal APK below. There is no need to uninstall Jarvis.
+**On 1.1.0 or 1.2.0?** [Download the universal APK once](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest/download/jarvis.apk), open it and choose **Update**. The Download button in some 1.1.0 installations cannot open a browser. Keep Jarvis installed to preserve your keys and conversations.
+
+**From 1.2.1 onward**, use **Settings → Check for updates → Download**. Jarvis shows progress and verifies the size, SHA-256 digest, package, version and signer. Choose **Install** when ready. If Android asks, allow installs from Jarvis, return and tap **Install** again. Confirm **Update** in Android. In-app downloads stay in private cache.
+
+Ask “What permissions do you have?” to check the current Android grants, or “Can you see my calendar and tell me what is my schedule?” to read today’s visible events. These checks use local speech and stay on the phone.
 
 Download **[jarvis.apk](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest/download/jarvis.apk)** from [GitHub Releases](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest). Use the universal package if you are unsure which CPU architecture your phone uses. Per-ABI builds (`jarvis-arm64-v8a.apk`, `jarvis-armeabi-v7a.apk`, `jarvis-x86_64.apk`) are smaller.
 

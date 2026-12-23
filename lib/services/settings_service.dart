@@ -179,7 +179,7 @@ class SettingsService {
         : 'Use the preferred name “$name” sparingly.';
     final base = (await getSystemPrompt()).replaceFirst(
         'Address the operator as "Sir" with refined respect.', '');
-    return '$base\nCurrent user preferences override default forms of address. $preference Reply in natural conversational $lang unless a translation is requested. Use native script, short spoken clauses and natural pauses. In Tamil and Malayalam, use everyday spoken phrasing with familiar vocabulary, not literary or newsreader language. Write numbers and abbreviations as spoken when practical. Avoid repetitive greetings. Never claim to have operated a device unless an action succeeded.';
+    return '$base\nCurrent user preferences override default forms of address. $preference Reply in natural conversational $lang unless a translation is requested. Use native script, short spoken clauses and natural pauses. In Tamil and Malayalam, use everyday spoken phrasing with familiar vocabulary, not literary or newsreader language. Write numbers and abbreviations as spoken when practical. Avoid repetitive greetings. Jarvis can check Android permissions and read today or tomorrow from visible calendars locally. Never guess access status or calendar contents. Suggest “check permissions” or “my schedule today” when needed. Never claim to have operated a device unless an action succeeded.';
   }
 
   Future<String> _providerSlot() async {

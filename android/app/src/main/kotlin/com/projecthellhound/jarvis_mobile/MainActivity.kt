@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        ApkUpdates(this, engine.dartExecutor.binaryMessenger)
         MethodChannel(engine.dartExecutor.binaryMessenger, "jarvis/launch").setMethodCallHandler { call, result ->
             when (call.method) {
                 "access" -> {

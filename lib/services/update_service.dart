@@ -17,6 +17,7 @@ class AvailableUpdate {
   final String notes;
   final String apkUrl;
   final int? sizeBytes;
+  final String? digest;
 
   const AvailableUpdate({
     required this.version,
@@ -24,6 +25,7 @@ class AvailableUpdate {
     required this.notes,
     required this.apkUrl,
     this.sizeBytes,
+    this.digest,
   });
 }
 
@@ -115,6 +117,7 @@ class UpdateService {
       // offered an update is not in a position to know their own ABI.
       String url = kLatestApkUrl;
       int? size;
+      String? digest;
       final assets = json['assets'];
       if (assets is List) {
         for (final a in assets) {
@@ -122,6 +125,7 @@ class UpdateService {
           if (a['name'] == 'jarvis.apk') {
             url = a['browser_download_url'] as String? ?? url;
             size = a['size'] as int?;
+            digest = a["digest"] as String?;
             break;
           }
         }
@@ -133,6 +137,7 @@ class UpdateService {
         notes: (json['body'] as String?)?.trim() ?? '',
         apkUrl: url,
         sizeBytes: size,
+        digest: digest,
       );
     } catch (_) {
       checkFailed = true;

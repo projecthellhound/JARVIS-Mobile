@@ -1,3 +1,4 @@
+import '../widgets/update_dialog.dart';
 import 'package:flutter/material.dart';
 
 import '../nvidia_defaults.dart';
@@ -110,63 +111,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (update != null) _offerUpdate(update);
   }
 
-  Future<void> _offerUpdate(AvailableUpdate update) async {
-    final mb = update.sizeBytes == null
-        ? ''
-        : ' (${(update.sizeBytes! / 1048576).round()} MB)';
-
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: HudTheme.bgRaised,
-        title: Text('${update.version} available',
-            style: const TextStyle(color: HudTheme.textPrimary, fontSize: 16)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'You are on v${update.currentVersion}.',
-              style:
-                  const TextStyle(color: HudTheme.textSecondary, fontSize: 13),
-            ),
-            const SizedBox(height: 10),
-            // Worth stating plainly: the usual fear with a sideloaded app is
-            // that updating means starting over. It does not, because every
-            // build carries the same signature.
-            const Text(
-              'Installing over the current version keeps your API keys and '
-              'conversation history.',
-              style: TextStyle(color: HudTheme.textMuted, fontSize: 12),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Later',
-                style: TextStyle(color: HudTheme.textMuted)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('Download$mb',
-                style: const TextStyle(color: HudTheme.cyan)),
-          ),
-        ],
-      ),
-    );
-
-    if (go != true) return;
-    final uri = Uri.parse(update.apkUrl);
-    try {
-      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
-    } catch (_) {}
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open ${update.apkUrl}')),
+  Future<void> _offerUpdate(AvailableUpdate update) => showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => UpdateDialog(update: update),
       );
-    }
-  }
 
   Future<void> _loadSettings() async {
     final gain = await widget.settingsService.getVolume();

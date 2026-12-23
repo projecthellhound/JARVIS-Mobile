@@ -45,8 +45,18 @@ class AssistantTool {
     ].contains(lower)) {
       return const AssistantTool('location');
     }
+    final request = lower.replaceAll(RegExp(r'[,\s]+'), ' ').trim();
+    final agenda = request
+        .replaceFirst(
+            RegExp(r'^(?:please |would you |can you |could you )*'), '')
+        .replaceFirst(
+            RegExp(
+                r'^(?:see|read|look at|check) (?:my |the )?calendar (?:and )?'),
+            '')
+        .replaceFirst(
+            RegExp(r'^(?:tell me |let me know |check |read out )'), '');
     if (RegExp(r"^(?:what(?:'s| is) (?:on )?my |my |show (?:me )?(?:my )?|read (?:my )?)?(?:agenda|schedule|calendar|appointments|events)(?: for)?(?: today| tomorrow)?$|^(?:today|tomorrow)'?s? (?:agenda|calendar|schedule|events)$|^what (?:do i have|is on my calendar) (?:today|tomorrow)$")
-            .hasMatch(lower) ||
+            .hasMatch(agenda) ||
         [
           'இன்றைய நிகழ்வுகள்',
           'நாளைய நிகழ்வுகள்',
@@ -58,6 +68,12 @@ class AssistantTool {
           lower.contains(RegExp('tomorrow|நாளைய|നാളത്തെ'))
               ? 'tomorrow'
               : 'today');
+    }
+    if (RegExp(r'\b(?:permissions?|access to (?:my |the )?(?:calendars?|mic(?:rophone)?|location)|what (?:device )?access do you have|(?:see|access|use) my (?:calendar|location|microphone)$)\b')
+            .hasMatch(request) &&
+        !RegExp(r'^(?:search|google|wiki|explain|define)\b')
+            .hasMatch(request)) {
+      return const AssistantTool('access');
     }
     // Strip conversational lead-ins without changing the spelling of a place.
     final weatherText = text.replaceFirst(
@@ -172,6 +188,20 @@ class AssistantTool {
           return null;
         }
         return card('Calendar', 'No compatible calendar app found.');
+      }
+      if (kind == 'access') {
+        final flags = await channel.invokeMapMethod<String, bool>('access');
+        if (flags == null) {
+          return card('Permissions', 'Please check Settings → Permissions.');
+        }
+        String status(String key) => flags[key] == true ? 'allowed' : 'off';
+        return card(
+            'Android permissions',
+            'I checked this phone just now. Calendar is ${status("calendar")}, '
+                'approximate location is ${status("location")}, and microphone is ${status("microphone")}. '
+                '${flags["calendar"] == true ? "I can read today’s or tomorrow’s schedule from your visible calendars." : "You can enable calendar access in Settings → Permissions."} '
+                'I ask before sharing your location and listen while you hold the mic. '
+                'These permissions are separate from saved preferences and recent chat history.');
       }
       if (kind == 'agenda') {
         final rows = await channel.invokeListMethod<String>(

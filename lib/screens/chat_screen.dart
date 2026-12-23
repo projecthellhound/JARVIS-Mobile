@@ -340,7 +340,7 @@ class _ChatScreenState extends State<ChatScreen>
     final answer = result;
     if (!_speakerMuted) {
       unawaited(_voiceService.speakChunks(Stream.value(answer.text),
-          phoneOnly: tool.kind == 'agenda'));
+          phoneOnly: tool.kind == 'agenda' || tool.kind == 'access'));
     }
     await showDialog<void>(
         context: context,
