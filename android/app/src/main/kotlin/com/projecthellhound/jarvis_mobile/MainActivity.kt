@@ -15,7 +15,7 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Instances
 import android.provider.Settings
-import android.text.format.DateFormat
+import java.text.SimpleDateFormat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,6 +23,21 @@ import java.util.Calendar
 import java.util.Date
 
 class MainActivity : FlutterActivity() {
+    private val sounds = HudSounds()
+
+    override fun onDestroy() {
+        sounds.dispose()
+        super.onDestroy()
+    }
+
+    private var gmail: GmailAccess? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (gmail?.handle(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     private val access = mapOf(
         "microphone" to Manifest.permission.RECORD_AUDIO,
         "calendar" to Manifest.permission.READ_CALENDAR,
@@ -34,8 +49,15 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         ApkUpdates(this, engine.dartExecutor.binaryMessenger)
+        gmail = GmailAccess(this, engine.dartExecutor.binaryMessenger)
         MethodChannel(engine.dartExecutor.binaryMessenger, "jarvis/launch").setMethodCallHandler { call, result ->
             when (call.method) {
+                "sound" -> {
+                    val name = call.argument<String>("name").orEmpty()
+                    if (name == "stop") sounds.stop() else sounds.play(name)
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
                 "access" -> {
                     result.success(access.mapValues { checkSelfPermission(it.value) == PackageManager.PERMISSION_GRANTED })
                     return@setMethodCallHandler
@@ -113,7 +135,7 @@ class MainActivity : FlutterActivity() {
         val uri = Instances.CONTENT_URI.buildUpon()
         ContentUris.appendId(uri, start)
         ContentUris.appendId(uri, end)
-        val time = DateFormat.getTimeFormat(this)
+        val time = SimpleDateFormat("h:mm a", java.util.Locale.US)
         Thread {
             try {
                 val entries = mutableListOf<String>()

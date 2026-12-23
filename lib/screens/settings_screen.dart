@@ -1,3 +1,5 @@
+import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/gmail_settings.dart';
 import '../widgets/update_dialog.dart';
 import 'package:flutter/material.dart';
 
@@ -53,8 +55,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _deepModelCtl = TextEditingController();
   String _routingMode = 'auto';
   bool _obscureFishKey = true;
+  bool _hudSounds = true;
+  bool _speakAgenda = false;
   bool _speakReplies = true;
-  bool _fallbackToPhoneVoice = true;
   bool _preferOfflineRecognition = false;
   int _fishUsageToday = 0;
   int _fishUsageTotal = 0;
@@ -118,6 +121,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
 
   Future<void> _loadSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    _hudSounds = prefs.getBool('hudSounds') ?? true;
+    _speakAgenda = prefs.getBool('speakAgenda') ?? false;
     final gain = await widget.settingsService.getVolume();
     final pace = await widget.settingsService.getSpeechSpeed();
     final name = await widget.settingsService.getAddress();
@@ -135,7 +141,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final fishVoice = await widget.settingsService.getFishVoiceId();
     final fishModel = await widget.settingsService.getFishModel();
     final speakReplies = await widget.settingsService.getSpeakReplies();
-    final fallback = await widget.settingsService.getFallbackToPhoneVoice();
     final sttLang = await widget.settingsService.getSttLanguage();
     final preferOffline =
         await widget.settingsService.getPreferOfflineRecognition();
@@ -168,7 +173,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _fishVoiceIdCtl.text = fishVoice;
       _fishModelCtl.text = fishModel;
       _speakReplies = speakReplies;
-      _fallbackToPhoneVoice = fallback;
       _sttLangCtl.text = sttLang;
       _preferOfflineRecognition = preferOffline;
       _fishDailyCapCtl.text = fishCap > 0 ? fishCap.toString() : '';
@@ -211,7 +215,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await widget.settingsService.setFishVoiceId(_fishVoiceIdCtl.text);
     await widget.settingsService.setFishModel(_fishModelCtl.text);
     await widget.settingsService.setSpeakReplies(_speakReplies);
-    await widget.settingsService.setFallbackToPhoneVoice(_fallbackToPhoneVoice);
     await widget.settingsService.setSttLanguage(_sttLangCtl.text);
     await widget.settingsService
         .setPreferOfflineRecognition(_preferOfflineRecognition);
@@ -516,6 +519,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: Text('Microphone, calendar and location'),
             children: [AccessChecklist()],
           ),
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Speak calendar events'),
+              subtitle: const Text(
+                  'Send event titles and times to Fish Audio when asked.'),
+              value: _speakAgenda,
+              onChanged: (v) async {
+                setState(() => _speakAgenda = v);
+                await (await SharedPreferences.getInstance())
+                    .setBool('speakAgenda', v);
+              }),
+          const GmailSettings(),
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Animation sounds'),
+              subtitle:
+                  const Text('Briefing, display transitions and hologram cues'),
+              value: _hudSounds,
+              onChanged: (v) async {
+                setState(() => _hudSounds = v);
+                await (await SharedPreferences.getInstance())
+                    .setBool('hudSounds', v);
+              }),
           const SizedBox(height: 16),
           // Section: Provider Selection
           _buildSectionHeader('SERVICE PROVIDER'),
@@ -943,7 +969,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ListTile(
                   title: Text('My agenda today · Add event Team lunch'),
                   subtitle: Text(
-                      'Agenda stays on your phone. Review dates and save new events in Calendar.')),
+                      'Jarvis reads your schedule with your permission. Review and save new events in Calendar.')),
               ListTile(
                   title: Text(
                       'Search the web for train times · Wikipedia Chennai'),
@@ -988,26 +1014,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             contentPadding: EdgeInsets.zero,
             title: const Text('Speak replies',
                 style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
-            subtitle: const Text('Automatically synthesize spoken responses',
+            subtitle: const Text(
+                'Fish Audio speaks replies, including permission status. If unavailable, show text only.',
                 style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
             value: _speakReplies,
             activeThumbColor: HudTheme.cyan,
             onChanged: (v) {
               setState(() => _speakReplies = v);
-              _saveSettings();
-            },
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Fall back to phone voice if Fish fails',
-                style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
-            subtitle: const Text(
-                'Uses Android system TTS if Fish Audio key is missing, empty, or exhausted',
-                style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
-            value: _fallbackToPhoneVoice,
-            activeThumbColor: HudTheme.cyan,
-            onChanged: (v) {
-              setState(() => _fallbackToPhoneVoice = v);
               _saveSettings();
             },
           ),
@@ -1035,7 +1048,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             decoration: const InputDecoration(
               labelText: 'Daily Character Cap (0 = Unlimited)',
               helperText:
-                  'Protects Fish Audio credits by switching to phone voice when exceeded',
+                  'Stops speech at your daily limit. Replies remain visible as text.',
             ),
           ),
           const SizedBox(height: 12),
@@ -1071,9 +1084,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Expanded(
                 child: Text(
-                  _appVersion.isEmpty
-                      ? 'Jarvis'
-                      : 'Jarvis $_appVersion',
+                  _appVersion.isEmpty ? 'Jarvis' : 'Jarvis $_appVersion',
                   style: const TextStyle(
                       color: HudTheme.textSecondary, fontSize: 12),
                 ),

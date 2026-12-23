@@ -1,3 +1,4 @@
+import 'clock_format.dart';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -15,163 +16,6 @@ class AssistantTool {
       [this.query = '', this.rainQuestion = false, this.tomorrow = false]);
   static const channel = MethodChannel('jarvis/launch');
 
-  // Run only on direct user input. Never parse assistant replies or web content.
-  static AssistantTool? parse(String message) {
-    final text = message
-        .trim()
-        .replaceFirst(
-            RegExp(
-                r'^(?:(?:hey )?jarvis[, ]+)?(?:please |can you |could you )?',
-                caseSensitive: false),
-            '')
-        .replaceFirst(RegExp(r'[.?!]+$'), '')
-        .trim();
-    final lower = text.toLowerCase().replaceAll('’', "'");
-    if ([
-      'open calendar',
-      'open my calendar',
-      'show calendar',
-      'காலண்டரைத் திற',
-      'കലണ്ടർ തുറക്കൂ'
-    ].contains(lower)) {
-      return const AssistantTool('calendar');
-    }
-    if ([
-      'where am i',
-      'my location',
-      'show my location',
-      'நான் எங்கே இருக்கிறேன்',
-      'ഞാൻ എവിടെയാണ്'
-    ].contains(lower)) {
-      return const AssistantTool('location');
-    }
-    final request = lower.replaceAll(RegExp(r'[,\s]+'), ' ').trim();
-    final agenda = request
-        .replaceFirst(
-            RegExp(r'^(?:please |would you |can you |could you )*'), '')
-        .replaceFirst(
-            RegExp(
-                r'^(?:see|read|look at|check) (?:my |the )?calendar (?:and )?'),
-            '')
-        .replaceFirst(
-            RegExp(r'^(?:tell me |let me know |check |read out )'), '');
-    if (RegExp(r"^(?:what(?:'s| is) (?:on )?my |my |show (?:me )?(?:my )?|read (?:my )?)?(?:agenda|schedule|calendar|appointments|events)(?: for)?(?: today| tomorrow)?$|^(?:today|tomorrow)'?s? (?:agenda|calendar|schedule|events)$|^what (?:do i have|is on my calendar) (?:today|tomorrow)$")
-            .hasMatch(agenda) ||
-        [
-          'இன்றைய நிகழ்வுகள்',
-          'நாளைய நிகழ்வுகள்',
-          'ഇന്നത്തെ പരിപാടികൾ',
-          'നാളത്തെ പരിപാടികൾ'
-        ].contains(lower)) {
-      return AssistantTool(
-          'agenda',
-          lower.contains(RegExp('tomorrow|நாளைய|നാളത്തെ'))
-              ? 'tomorrow'
-              : 'today');
-    }
-    if (RegExp(r'\b(?:permissions?|access to (?:my |the )?(?:calendars?|mic(?:rophone)?|location)|what (?:device )?access do you have|(?:see|access|use) my (?:calendar|location|microphone)$)\b')
-            .hasMatch(request) &&
-        !RegExp(r'^(?:search|google|wiki|explain|define)\b')
-            .hasMatch(request)) {
-      return const AssistantTool('access');
-    }
-    // Strip conversational lead-ins without changing the spelling of a place.
-    final weatherText = text.replaceFirst(
-        RegExp(
-            r'^(?:(?:please|can you|could you|would you|see|tell me|find out|check|let me know|show me)\s+)+',
-            caseSensitive: false),
-        '');
-    final weather = RegExp(
-            r"^(?:(?:what(?:’s|s|\x27s| is| will be)|how(?:s|\x27s| is)|give me|is there|will it|is it|is it going to|will there be|do we have|are we expecting) )?(?:(?:the|any|a|chances?|of|possible|possibility|probability|for|current|today.s|tomorrow.s|local|some) )*(weather|temperature|forecast|rain(?:ing|fall)?|showers?|வானிலை|மழை|കാലാവസ്ഥ|മഴ)\b(.*)$",
-            caseSensitive: false)
-        .firstMatch(weatherText);
-    if (weather != null) {
-      var place = weather[2]!.trim();
-      place = place.replaceFirst(
-          RegExp(
-              r'^(?:(?:like|report|forecast|expected|possible|chances?|today|tomorrow|right now|now|in|at|for|around|near)\b\s*)+',
-              caseSensitive: false),
-          '');
-      place = place
-          .replaceFirst(
-              RegExp(
-                  r'(?:\s+(?:right now|today|tomorrow|now|please|tonight))+$',
-                  caseSensitive: false),
-              '')
-          .trim();
-      if ([
-        'here',
-        'near me',
-        'me',
-        'my location',
-        'my area',
-        'outside',
-        'my current location',
-        'my city'
-      ].contains(place.toLowerCase())) {
-        place = '';
-      }
-      return AssistantTool(
-          'weather',
-          place,
-          RegExp(r'rain|shower', caseSensitive: false).hasMatch(weather[1]!),
-          lower.contains('tomorrow'));
-    }
-    final onWiki = RegExp(r'^(?:look up |search (?:for )?)?(.+) on wikipedia$',
-            caseSensitive: false)
-        .firstMatch(text);
-    if (onWiki != null) return AssistantTool('wiki', onWiki[1]!);
-    const commands = {
-      'event':
-          r'^(?:add|create|new)(?: a| an)? (?:calendar )?event(?: called| titled)?(?: (.+))?$',
-      'weather':
-          r"^(?:(?:what(?:’s|s|\x27s| is)|how(?:s|\x27s| is)|show me|tell me|check|give me)(?: the)? )?(?:current |today.s )?(?:weather|temperature|வானிலை|കാലാവസ്ഥ)(?: like| report| now| today| right now)?(?: (?:in |at |for )?(.+))?$",
-      'wiki':
-          r'^(?:search (?:on )?|look up (?:on )?)?(?:wikipedia|wiki|விக்கிபீடியா|വിക്കിപീഡിയ)(?: search)?(?: for| about| on)? (.+)$',
-      'navigate':
-          r'^(?:navigate to|directions to|get directions to|take me to|route to|வழிகாட்டு|വഴി കാണിക്കൂ) (.+)$',
-      'map':
-          r'^(?:find on maps|show on maps|map of|where is|maps|geo|வரைபடம்|ഭൂപടം) (.+)$',
-      'search':
-          r'^(?:search(?: (?:the )?(?:web|internet|google|online))?|web search|google|தேடு|തിരയൂ)(?: for)? (.+)$',
-    };
-    for (final command in commands.entries) {
-      final match =
-          RegExp(command.value, caseSensitive: false).firstMatch(text);
-      if (match == null) continue;
-      var term = (match[1] ?? '').trim();
-      if (command.key == 'weather') {
-        term = term.replaceFirst(
-            RegExp(r' (?:today|now|right now)$', caseSensitive: false), '');
-        if ([
-          'here',
-          'near me',
-          'my location',
-          'my area',
-          'right now',
-          'right',
-          'outside',
-          'இங்கே',
-          'ഇവിടെ'
-        ].contains(term.toLowerCase())) {
-          term = '';
-        }
-      }
-      return AssistantTool(command.key, term);
-    }
-    for (final pattern in {
-      'weather':
-          r'^(.+?)(?:இல்|யில்|യിൽ|ലെ)? (?:வானிலை|കാലാവസ്ഥ|weather)(?: today| now)?$',
-      'search': r'^(.+) (?:தேடு|തിരയൂ)$',
-      'navigate': r'^(.+)(?:க்கு வழி காட்டு|യിലേക്ക് വഴി കാണിക്കൂ)$'
-    }.entries) {
-      final match =
-          RegExp(pattern.value, caseSensitive: false).firstMatch(text);
-      if (match != null) return AssistantTool(pattern.key, match[1]!.trim());
-    }
-    return null;
-  }
-
   Uri get url => switch (kind) {
         'navigate' => Uri.https('www.google.com', '/maps/dir/',
             {'api': '1', 'destination': query, 'dir_action': 'navigate'}),
@@ -183,6 +27,38 @@ class AssistantTool {
   Future<ToolResult?> run(String locale) async {
     try {
       final lang = locale.split('-').first;
+      if (kind == 'time') {
+        final now = DateTime.now();
+        const days = [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+          'Sunday'
+        ];
+        const months = [
+          'January',
+          'February',
+          'March',
+          'April',
+          'May',
+          'June',
+          'July',
+          'August',
+          'September',
+          'October',
+          'November',
+          'December'
+        ];
+        return card('Local time',
+            'It’s ${clock12(now)} on ${days[now.weekday - 1]}, ${months[now.month - 1]} ${now.day}.');
+      }
+      if (const ['calculator', 'clock', 'phone settings'].contains(kind)) {
+        if (await channel.invokeMethod<bool>(kind) == true) return null;
+        return card('Unable to open', 'I couldn’t open $kind on this phone.');
+      }
       if (kind == 'calendar' || kind == 'event') {
         if (await channel.invokeMethod<bool>(kind, {'title': query}) == true) {
           return null;
@@ -199,9 +75,7 @@ class AssistantTool {
             'Android permissions',
             'I checked this phone just now. Calendar is ${status("calendar")}, '
                 'approximate location is ${status("location")}, and microphone is ${status("microphone")}. '
-                '${flags["calendar"] == true ? "I can read today’s or tomorrow’s schedule from your visible calendars." : "You can enable calendar access in Settings → Permissions."} '
-                'I ask before sharing your location and listen while you hold the mic. '
-                'These permissions are separate from saved preferences and recent chat history.');
+                '${flags["calendar"] == true ? "I can read today’s or tomorrow’s schedule from your visible calendars." : "You can enable calendar access in Settings → Permissions."} ');
       }
       if (kind == 'agenda') {
         final rows = await channel.invokeListMethod<String>(
@@ -209,8 +83,8 @@ class AssistantTool {
         return card(
             'Your calendar · $query',
             rows == null || rows.isEmpty
-                ? 'No events on your visible calendars.'
-                : rows.join('\n\n'));
+                ? 'Your visible calendars are clear $query.'
+                : "You have ${rows.length == 1 ? 'one event' : '${rows.length} events'} $query. ${rows.join('. ')}.");
       }
       if (kind == 'weather') return await weather(lang);
       if (kind == 'wiki') {

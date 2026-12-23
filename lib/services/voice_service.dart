@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_tts/flutter_tts.dart';
+
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
@@ -144,49 +144,6 @@ class DefaultAudioPlayer implements IAudioPlayer {
   Future<void> dispose() => _player.dispose();
 }
 
-abstract class INativeTts {
-  Future<dynamic> setLanguage(String language);
-  Future<dynamic> setPitch(double pitch);
-  Future<dynamic> setSpeechRate(double rate);
-  void setCompletionHandler(void Function() handler);
-  void setCancelHandler(void Function() handler);
-  void setErrorHandler(void Function(dynamic) handler);
-  Future<dynamic> speak(String text);
-  Future<dynamic> stop();
-}
-
-class DefaultNativeTts implements INativeTts {
-  final FlutterTts _tts;
-  DefaultNativeTts([FlutterTts? tts]) : _tts = tts ?? FlutterTts();
-
-  @override
-  Future<dynamic> setLanguage(String language) => _tts.setLanguage(language);
-
-  @override
-  Future<dynamic> setPitch(double pitch) => _tts.setPitch(pitch);
-
-  @override
-  Future<dynamic> setSpeechRate(double rate) => _tts.setSpeechRate(rate);
-
-  @override
-  void setCompletionHandler(void Function() handler) =>
-      _tts.setCompletionHandler(handler);
-
-  @override
-  void setCancelHandler(void Function() handler) =>
-      _tts.setCancelHandler(handler);
-
-  @override
-  void setErrorHandler(void Function(dynamic) handler) =>
-      _tts.setErrorHandler(handler);
-
-  @override
-  Future<dynamic> speak(String text) => _tts.speak(text);
-
-  @override
-  Future<dynamic> stop() => _tts.stop();
-}
-
 // ── Pipeline Data Classes ────────────────────────────────────
 
 class _ChunkAudioResult {
@@ -216,7 +173,6 @@ class VoiceService {
   final FishAudioService _fishAudioService;
   final ISpeechRecognizer _speechRecognizer;
   final IAudioPlayer _audioPlayer;
-  final INativeTts _flutterTts;
 
   VoiceState _state = VoiceState.idle;
   VoiceState get state => _state;
@@ -286,7 +242,6 @@ class VoiceService {
     FishAudioStreamService Function()? streamServiceFactory,
     dynamic speechRecognizer,
     dynamic audioPlayer,
-    dynamic flutterTts,
   })  : _settingsService = settingsService ?? SettingsService(),
         _fishAudioService = fishAudioService ?? FishAudioService(),
         _streamServiceFactory =
@@ -298,10 +253,7 @@ class VoiceService {
         _audioPlayer = audioPlayer is IAudioPlayer
             ? audioPlayer
             : DefaultAudioPlayer(
-                audioPlayer is AudioPlayer ? audioPlayer : null),
-        _flutterTts = flutterTts is INativeTts
-            ? flutterTts
-            : DefaultNativeTts(flutterTts is FlutterTts ? flutterTts : null) {
+                audioPlayer is AudioPlayer ? audioPlayer : null) {
     final recognizer = _speechRecognizer;
     if (recognizer is DefaultSpeechRecognizer) {
       recognizer.level = (v) {
@@ -331,7 +283,6 @@ class VoiceService {
   }
 
   final caption = ValueNotifier<String>('');
-  String _locale = 'en-US';
   double _pace = kDefaultSpeechSpeed;
   final _words = <String>[];
   int _spokenMs = 0;
@@ -594,9 +545,6 @@ class VoiceService {
     try {
       await _audioPlayer.stop();
     } catch (_) {}
-    try {
-      await _flutterTts.stop();
-    } catch (_) {}
     if (_currentPlaybackCompleter != null &&
         !_currentPlaybackCompleter!.isCompleted) {
       _currentPlaybackCompleter!.complete();
@@ -702,7 +650,6 @@ class VoiceService {
   Future<void> speakChunks(
     Stream<String> textStream, {
     bool? overrideSpeakReplies,
-    bool phoneOnly = false,
   }) async {
     final before = _playbackGeneration;
     final speakAllowed =
@@ -714,15 +661,12 @@ class VoiceService {
     _isPlaybackCancelled = false;
     setState(VoiceState.thinking);
 
-    _locale = await _settingsService.getSttLanguage();
     _pcmPlayer.gain = await _settingsService.getVolume();
-    final fishKey = phoneOnly ? '' : await _settingsService.getFishApiKey();
+    final fishKey = await _settingsService.getFishApiKey();
     final voiceId = await _settingsService.getFishVoiceId();
     final fishModel = await _settingsService.getFishModel();
     final speechSpeed = await _settingsService.getSpeechSpeed();
     _pace = speechSpeed;
-    final fallbackAllowed =
-        phoneOnly || await _settingsService.getFallbackToPhoneVoice();
     final isCapReached = await _settingsService.isFishDailyCapReached();
 
     // Preferred route: stream text into Fish's live socket and play the PCM
@@ -731,8 +675,15 @@ class VoiceService {
     // be established — a long-lived connection on a mobile network is not
     // something to depend on without a way back.
     if (currentGen != _playbackGeneration) return;
+    if (fishKey.trim().isEmpty || isCapReached) {
+      onNotice?.call(isCapReached
+          ? 'Jarvis voice limit reached. Replies will appear as text.'
+          : 'Add your Fish Audio key in Settings for spoken replies.');
+      setState(VoiceState.idle);
+      return;
+    }
     var remainingText = textStream;
-    if (fishKey.trim().isNotEmpty && !isCapReached && _streamingWorthTrying) {
+    if (_streamingWorthTrying) {
       // Duplicate the single-subscription token stream while the socket opens.
       // The backup queues tokens until we know whether REST needs them.
       final primary = StreamController<String>();
@@ -773,7 +724,7 @@ class VoiceService {
       remainingText = backup.stream;
     }
 
-    bool useFish = fishKey.trim().isNotEmpty && !isCapReached;
+    bool useFish = true;
 
     final chunkStream = _bufferStreamIntoSpeechChunks(remainingText);
 
@@ -810,7 +761,6 @@ class VoiceService {
               voiceId: voiceId,
               model: fishModel,
               speed: speechSpeed,
-              fallbackAllowed: fallbackAllowed,
               onDisableFish: () => useFish = false,
             );
           } else {
@@ -844,7 +794,6 @@ class VoiceService {
       final audioResult = await item.audioFuture;
       if (_isPlaybackCancelled || currentGen != _playbackGeneration) break;
 
-      bool chunkPlayed = false;
       if (useFish &&
           !audioResult.failed &&
           audioResult.bytes != null &&
@@ -852,18 +801,9 @@ class VoiceService {
         try {
           setState(VoiceState.speaking);
           await _playAudioBytes(audioResult.bytes!);
-          chunkPlayed = true;
         } catch (e) {
           debugPrint('[VoiceService] Audio playback error: $e');
         }
-      }
-
-      // If Fish failed or returned empty bytes, use native fallback TTS
-      if (!chunkPlayed &&
-          fallbackAllowed &&
-          !_isPlaybackCancelled &&
-          currentGen == _playbackGeneration) {
-        await _playNativeTts(item.cleanText);
       }
 
       playIndex++;
@@ -882,7 +822,6 @@ class VoiceService {
     required String voiceId,
     required String model,
     required double speed,
-    required bool fallbackAllowed,
     required VoidCallback onDisableFish,
   }) async {
     try {
@@ -903,12 +842,7 @@ class VoiceService {
       final friendlyErr = sanitizeErrorMessage(e, apiKey);
       debugPrint('[VoiceService] Fish Audio failed on chunk: $friendlyErr');
       onDisableFish();
-      if (fallbackAllowed) {
-        onNotice?.call(
-            'Fish Audio unavailable ($friendlyErr). Falling back to system voice.');
-      } else {
-        onNotice?.call('Fish Audio failed: $friendlyErr');
-      }
+      onNotice?.call('Jarvis voice unavailable: $friendlyErr');
       return _ChunkAudioResult(failed: true, error: friendlyErr);
     }
   }
@@ -977,92 +911,6 @@ class VoiceService {
       } catch (_) {}
     } catch (e) {
       debugPrint('[VoiceService] Audio playback error: $e');
-    }
-  }
-
-  /// Plays text using FlutterTts native Android voice.
-  Future<void> _playNativeTts(String text) async {
-    if (_isPlaybackCancelled) return;
-    _currentPlaybackCompleter = Completer<void>();
-
-    try {
-      final generation = _playbackGeneration;
-      final lang = _locale.startsWith('en') ? 'en-GB' : _locale;
-      final native = _flutterTts;
-      if (native is DefaultNativeTts &&
-          Platform.isAndroid &&
-          await native._tts.isLanguageAvailable(lang) != true) {
-        onNotice?.call(
-            'Install the $lang voice in Android text-to-speech settings.');
-        return;
-      }
-      await _flutterTts.setLanguage(lang);
-      await _flutterTts.setPitch(lang.startsWith('en') ? .92 : 1.0);
-      await _flutterTts.setSpeechRate(.5 * _pace);
-      if (native is DefaultNativeTts && Platform.isAndroid) {
-        final dir = await Directory.systemTemp.createTemp('jarvis-speech-');
-        try {
-          final file = File('${dir.path}/speech.wav');
-          await native._tts.awaitSynthCompletion(true);
-          final ok = await native._tts
-              .synthesizeToFile(text, file.path, true)
-              .timeout(const Duration(seconds: 12));
-          if (generation != _playbackGeneration) return;
-          final wave = ok == 1 ? monoWave(await file.readAsBytes()) : null;
-          if (wave != null &&
-              generation == _playbackGeneration &&
-              await _pcmPlayer.beginTurn(rate: wave.$1)) {
-            if (generation != _playbackGeneration) return;
-            _words
-              ..clear()
-              ..addAll(text.split(' '));
-            _spokenMs = 0;
-            _lastMix = null;
-            await _pcmPlayer.feed(wave.$2);
-            _pcmPlayer.endOfSpeech();
-            await _pcmPlayer.waitUntilDone();
-            return;
-          }
-        } catch (_) {
-          debugPrint('[Amber] using direct phone speech');
-        } finally {
-          await dir.delete(recursive: true);
-        }
-      }
-      if (generation != _playbackGeneration) return;
-      setState(VoiceState.speaking);
-
-      _flutterTts.setCompletionHandler(() {
-        if (_currentPlaybackCompleter != null &&
-            !_currentPlaybackCompleter!.isCompleted) {
-          _currentPlaybackCompleter!.complete();
-        }
-      });
-
-      _flutterTts.setCancelHandler(() {
-        if (_currentPlaybackCompleter != null &&
-            !_currentPlaybackCompleter!.isCompleted) {
-          _currentPlaybackCompleter!.complete();
-        }
-      });
-
-      _flutterTts.setErrorHandler((_) {
-        if (_currentPlaybackCompleter != null &&
-            !_currentPlaybackCompleter!.isCompleted) {
-          _currentPlaybackCompleter!.complete();
-        }
-      });
-
-      await _flutterTts.speak(text);
-      try {
-        await _currentPlaybackCompleter!.future
-            .timeout(const Duration(seconds: 45));
-      } on TimeoutException {
-        debugPrint(
-            '[VoiceService] Native TTS timed out waiting for platform completion');
-      }
-    } catch (e) {
-      debugPrint('[VoiceService] Native TTS error: $e');
     }
   }
 

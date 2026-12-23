@@ -1,3 +1,4 @@
+import 'clock_format.dart';
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -65,7 +66,7 @@ class SettingsService {
   static const String _prefFishModel = 'fish_model';
   static const String _prefSpeechSpeed = 'speech_speed';
   static const String _prefSpeakReplies = 'speak_replies';
-  static const String _prefFallbackToPhoneVoice = 'fallback_to_phone_voice';
+
   static const String _prefSttLanguage = 'stt_language';
   static const String _prefPreferOfflineRecognition =
       'prefer_offline_recognition';
@@ -112,7 +113,7 @@ class SettingsService {
     if (!await getSpeakReplies() || await getVolume() == 0) return null;
     final address = (await getAddress()).trim();
     final name = address.isEmpty ? '' : ', $address';
-    final time = '${now.hour}:${now.minute.toString().padLeft(2, '0')}';
+    final time = clock12(now);
     final greeting = now.hour < 12
         ? 'Good morning'
         : now.hour < 17
@@ -179,7 +180,7 @@ class SettingsService {
         : 'Use the preferred name “$name” sparingly.';
     final base = (await getSystemPrompt()).replaceFirst(
         'Address the operator as "Sir" with refined respect.', '');
-    return '$base\nCurrent user preferences override default forms of address. $preference Reply in natural conversational $lang unless a translation is requested. Use native script, short spoken clauses and natural pauses. In Tamil and Malayalam, use everyday spoken phrasing with familiar vocabulary, not literary or newsreader language. Write numbers and abbreviations as spoken when practical. Avoid repetitive greetings. Jarvis can check Android permissions and read today or tomorrow from visible calendars locally. Never guess access status or calendar contents. Suggest “check permissions” or “my schedule today” when needed. Never claim to have operated a device unless an action succeeded.';
+    return '$base\nCurrent user preferences override default forms of address. $preference Reply in natural conversational $lang unless a translation is requested. Use native script, short spoken clauses and natural pauses. In Tamil and Malayalam, use everyday spoken phrasing with familiar vocabulary, not literary or newsreader language. Write numbers and abbreviations as spoken when practical. Avoid repetitive greetings. Use 12-hour times with AM or PM. The local time is ${clock12(DateTime.now())}. Jarvis can check Android permissions and read today or tomorrow from visible calendars locally. Never guess access status or calendar contents. Suggest “check permissions” or “my schedule today” when needed. Never claim to have operated a device unless an action succeeded.';
   }
 
   Future<String> _providerSlot() async {
@@ -268,16 +269,6 @@ class SettingsService {
   Future<void> setSpeakReplies(bool speak) async {
     final prefs = await _getPrefs();
     await prefs.setBool(_prefSpeakReplies, speak);
-  }
-
-  Future<bool> getFallbackToPhoneVoice() async {
-    final prefs = await _getPrefs();
-    return prefs.getBool(_prefFallbackToPhoneVoice) ?? true;
-  }
-
-  Future<void> setFallbackToPhoneVoice(bool fallback) async {
-    final prefs = await _getPrefs();
-    await prefs.setBool(_prefFallbackToPhoneVoice, fallback);
   }
 
   Future<String> getSttLanguage() async {

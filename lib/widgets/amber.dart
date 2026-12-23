@@ -1,3 +1,4 @@
+import '../services/clock_format.dart';
 import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -194,10 +195,10 @@ class Amber extends CustomPainter {
       final date = TextPainter(
           text: TextSpan(
               text: time
-                  ? '${now.hour.toString().padLeft(2, "0")}:${now.minute.toString().padLeft(2, "0")}'
+                  ? clock12(now)
                   : '${now.day} / ${now.month} / ${now.year}',
               style: TextStyle(
-                  fontSize: time ? 105 : 52,
+                  fontSize: time ? 68 : 52,
                   letterSpacing: 3,
                   fontWeight: FontWeight.w300,
                   color: Colors.white.withValues(alpha: opacity))),
