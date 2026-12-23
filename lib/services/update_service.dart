@@ -86,11 +86,14 @@ class UpdateService {
   })  : _client = client ?? http.Client(),
         _currentVersion = currentVersion;
 
+  bool checkFailed = false;
+
   /// Returns the newer release, or null when already current.
   ///
   /// Never throws: a failed check is background noise, not something to
   /// interrupt a conversation over.
   Future<AvailableUpdate?> check({String apiUrl = kReleasesApi}) async {
+    checkFailed = true;
     try {
       final current = await _currentVersion();
       final res = await _client.get(
@@ -105,6 +108,7 @@ class UpdateService {
 
       final tag = (json['tag_name'] as String?)?.trim() ?? '';
       if (tag.isEmpty) return null;
+      checkFailed = false;
       if (compareVersions(tag, current) <= 0) return null;
 
       // Prefer the universal APK: it installs on any device, and a user being
@@ -131,6 +135,7 @@ class UpdateService {
         sizeBytes: size,
       );
     } catch (_) {
+      checkFailed = true;
       // Offline, rate-limited, or malformed: simply nothing to report.
       return null;
     }

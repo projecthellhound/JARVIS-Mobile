@@ -46,6 +46,8 @@ class _ChatScreenState extends State<ChatScreen>
       reverseDuration: const Duration(milliseconds: 580));
   double _dockX = .5;
   double yaw = 0, zoom = 1, baseZoom = 1;
+  int _touches = 0;
+  double _scaleOrigin = 1;
   Phase? flash;
   Timer? timer;
   void signal(Phase p) {
@@ -1122,12 +1124,30 @@ class _ChatScreenState extends State<ChatScreen>
                   // one thing on screen that must stay hit-testable.
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onScaleStart: (_) => baseZoom = zoom,
+                    onScaleStart: (d) {
+                      baseZoom = zoom;
+                      _touches = d.pointerCount;
+                      _scaleOrigin = 1;
+                    },
                     onScaleUpdate: (d) {
                       if (_suit.value > 0) {
+                        if (_touches != d.pointerCount) {
+                          _touches = d.pointerCount;
+                          baseZoom = zoom;
+                          _scaleOrigin = math.max(.01, d.scale);
+                          return;
+                        }
                         setState(() {
-                          yaw += d.focalPointDelta.dx * .015;
-                          zoom = (baseZoom * d.scale).clamp(.65, 2.2);
+                          if (d.pointerCount == 1) {
+                            yaw = (yaw +
+                                    d.focalPointDelta.dx *
+                                        math.pi /
+                                        math.max(1, size * .75)) %
+                                (2 * math.pi);
+                          } else {
+                            zoom = (baseZoom * d.scale / _scaleOrigin)
+                                .clamp(.65, 2.2);
+                          }
                         });
                       } else if (_boot.isCompleted) {
                         if (_reveal.value > .75 &&

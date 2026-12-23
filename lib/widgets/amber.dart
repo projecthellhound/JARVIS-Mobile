@@ -247,7 +247,7 @@ class Amber extends CustomPainter {
 }
 
 // Armour panels are projected from a shared coordinate system centred on the
-// emitter. Rear panels are rendered first to keep the silhouette during rotation.
+// emitter. Depth controls brightness continuously, without swapping opaque faces.
 const holo = Color(0xff36dfff);
 
 class ArmorLayer extends CustomPainter {
@@ -300,6 +300,78 @@ class ArmorLayer extends CustomPainter {
     }
 
     for (final s in [-1.0, 1.0]) {
+      // The spine and scapular covers keep the silhouette legible at the rear.
+      panel(
+          s,
+          [
+            0,
+            -78,
+            -52,
+            20,
+            -70,
+            -55,
+            35,
+            -48,
+            -57,
+            27,
+            20,
+            -58,
+            14,
+            64,
+            -48,
+            0,
+            74,
+            -47
+          ],
+          light: .72);
+      panel(
+          s,
+          [
+            18,
+            -52,
+            -55,
+            62,
+            -62,
+            -44,
+            105,
+            -42,
+            -35,
+            86,
+            -14,
+            -48,
+            46,
+            12,
+            -56,
+            26,
+            -6,
+            -57
+          ],
+          light: .85);
+      panel(
+          s,
+          [
+            0,
+            -159,
+            -31,
+            22,
+            -151,
+            -38,
+            34,
+            -128,
+            -35,
+            28,
+            -96,
+            -31,
+            0,
+            -87,
+            -44
+          ],
+          light: .82);
+      for (int j = 0; j < 6; j++) {
+        final y = -49.0 + 16 * j;
+        panel(s, [0, y, -64, 14, y + 5, -62, 11, y + 14, -62, 0, y + 10, -64],
+            light: .76);
+      }
       // Rear shell, ribs and collar
       for (final z in [-1.0, 1.0]) {
         panel(
@@ -724,27 +796,34 @@ class ArmorLayer extends CustomPainter {
             light: .45);
       }
     }
-    parts.sort((a, b) => a.$1.compareTo(b.$1));
+
     final rise = ease((t - .08) / .92);
     final front = project(0, 0, 78);
     final radius = 20 + 260 * rise;
     c.save();
     c.clipPath(Path()..addOval(Rect.fromCircle(center: front, radius: radius)));
     c.clipRect(Rect.fromLTRB(-210, -26 - 195 * rise, 210, 95));
+    // Paint the silhouette once, then draw translucent seams. Sorting filled
+    // plates by their centroids caused panels to pop at grazing angles.
+    final shell = Paint()..color = const Color(0xff00131b);
     for (final part in parts) {
-      final v = (part.$3 * (.71 + part.$1 / 195)).clamp(.08, .99);
-      if (part.$4) {
-        c.drawPath(part.$2,
-            Paint()..color = const Color(0xff00151d).withValues(alpha: .86));
-      }
-      c.drawPath(
-          part.$2,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = .83
-            ..color = holo.withValues(alpha: v));
+      if (part.$4) c.drawPath(part.$2, shell);
     }
-    if (ca > .14) {
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .82
+      ..strokeJoin = StrokeJoin.round;
+    for (final part in parts) {
+      final light = ease((part.$1 + 10) / 72);
+      stroke.color = holo.withValues(alpha: part.$3 * (.035 + .88 * light));
+      c.drawPath(part.$2, stroke);
+    }
+    final visibility = ease((ca - .06) / .42);
+    if (visibility > 0) {
+      if (visibility < 1) {
+        c.saveLayer(
+            null, Paint()..color = Colors.white.withValues(alpha: visibility));
+      }
       final seam = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = .55
@@ -825,12 +904,17 @@ class ArmorLayer extends CustomPainter {
               ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
         c.drawPath(eye, Paint()..color = const Color(0xff69ebfa));
       }
+      if (visibility < 1) c.restore();
     }
     c.restore();
     // The emitter is mounted on the breastplate. The rear shell is solid.
-    if (ca <= .14) {
+    if (visibility == 0) {
       c.restore();
       return;
+    }
+    if (visibility < 1) {
+      c.saveLayer(
+          null, Paint()..color = Colors.white.withValues(alpha: visibility));
     }
     final p = front;
     c.translate(p.dx, p.dy);
@@ -883,6 +967,7 @@ class ArmorLayer extends CustomPainter {
         pen
           ..strokeWidth = 1.8
           ..color = Colors.white);
+    if (visibility < 1) c.restore();
     c.restore();
   }
 }

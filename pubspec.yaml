@@ -1,7 +1,7 @@
 name: jarvis_mobile
 description: JARVIS Mobile — matches the desktop Jarvis NVIDIA setup.
 publish_to: 'none'
-version: 1.1.0+4000
+version: 1.2.0+5000
 
 environment:
   sdk: ^3.5.0

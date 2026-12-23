@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="android/app/src/main/res/drawable-nodpi/blue_mark.png" alt="Jarvis" width="240">
+
 # Jarvis
 
 ### An open-source voice assistant for Android
@@ -7,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.1.0-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.2.0-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -39,8 +41,11 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-**`main` contains the latest source.** The [v1.1.0 release](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.1.0) predates these changes. [Build from source](#build-from-source) to use them now.
+**[Jarvis 1.2.0](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.2.0)**
 
+- Review optional microphone, calendar and approximate location access on first launch or in **Settings → Permissions**.
+- Ask about rain and current conditions in a named city without sharing your location. Jarvis reads the forecast aloud.
+- Rotate the hologram with one finger and pinch with two. Panel brightness changes smoothly as the suit turns.
 - The blue launcher icon sits on a black background. The Android app name is **Jarvis**.
 - The spoken briefing starts during boot. When Jarvis announces system readiness, the cyan armour assembles around the front reactor. Touching a control ends the automatic sequence.
 - Pull the core down for a multiline composer. Drag it up to return to voice. The microphone waits briefly for final words after release.
@@ -51,7 +56,7 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 | Say or type | What happens |
 | --- | --- |
 | “Search the web for why the sky is blue” | Jarvis explains the search excerpts aloud and shows links to the original results. |
-| “Weather in Coimbatore” | Hear current conditions, apparent temperature, the expected high and rain outlook. “Weather here” asks before using approximate location. |
+| “Will it rain in Coimbatore today?” | Hear the rain outlook and expected high. Ask “Weather in Coimbatore” for current conditions. “Weather here” asks before using approximate location. |
 | “Wikipedia Chennai” | Read or listen to an article introduction and open the source. |
 | “My agenda tomorrow” | Read visible Android calendars after granting access. Agenda speech uses the phone’s speech engine. |
 | “Add event Team lunch” | Review the suggested title, set the time and save it in Calendar. |
@@ -91,13 +96,15 @@ Only direct commands from the user can launch Android activities. Model replies 
 
 ## Installation
 
+**Upgrading from 1.1.0?** Open **Jarvis → Settings → Check for updates → Download**. Open the downloaded APK and choose **Update** in Android to keep your keys and conversations. If your browser does not open, use the universal APK below. There is no need to uninstall Jarvis.
+
 Download **[jarvis.apk](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest/download/jarvis.apk)** from [GitHub Releases](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest). Use the universal package if you are unsure which CPU architecture your phone uses. Per-ABI builds (`jarvis-arm64-v8a.apk`, `jarvis-armeabi-v7a.apk`, `jarvis-x86_64.apk`) are smaller.
 
 To share a downloaded APK, open **Downloads**, select the APK and tap **Share**. An `adb install` alone does not place a copy in Downloads.
 
 ### Connect your keys
 
-1. Open **Settings** using the gear icon in the upper right and pick your hosted model provider (**NVIDIA NIM** is the default).
+1. Review the optional permissions or select **Continue to Jarvis** to decide later. Open **Settings** using the gear icon in the upper right and pick your hosted model provider (**NVIDIA NIM** is the default).
 2. Use the key buttons to open your provider dashboard and [Fish Audio](https://fish.audio/app/developers/api-keys/). Paste one key from each service into Settings. Both save automatically. Provider charges and usage limits may apply.
 3. Grant microphone permission when prompted. Hold the mic button to speak, release to send, or slide up to cancel. Hold again during playback to interrupt.
 

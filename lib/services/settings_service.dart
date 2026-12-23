@@ -120,18 +120,18 @@ class SettingsService {
             : 'Good evening';
     return switch (await getSttLanguage()) {
       'ta-IN' =>
-        'வணக்கம்$name. நான் ஜார்விஸ். இப்போது மணி $time. மைக்கை அழுத்திப் பிடித்துப் பேசுங்கள். உங்கள் விருப்பங்களைப் பதிவேற்றியுள்ளேன்.',
+        'வணக்கம்$name. நான் ஜார்விஸ். இப்போது மணி $time. உங்கள் தனிப்பட்ட உதவியாளர். வாரத்தின் ஏழு நாட்களும், எந்த நேரத்திலும் உங்களுக்கு உதவத் தயார். உங்கள் விருப்பங்களைப் படித்துவிட்டேன்.',
       'ml-IN' =>
-        'നമസ്കാരം$name. ഞാൻ ജാർവിസ്. ഇപ്പോൾ സമയം $time. മൈക്ക് അമർത്തിപ്പിടിച്ച് സംസാരിക്കൂ. നിങ്ങളുടെ ക്രമീകരണങ്ങൾ തയ്യാറായി.',
+        'നമസ്കാരം$name. ഞാൻ ജാർവിസ്. ഇപ്പോൾ സമയം $time. ഞാൻ നിങ്ങളുടെ വ്യക്തിഗത സഹായിയാണ്. ആഴ്ചയിൽ ഏഴു ദിവസവും ഏതു സമയത്തും സഹായിക്കാൻ ഞാൻ തയ്യാറാണ്. നിങ്ങളുടെ ക്രമീകരണങ്ങൾ ലോഡ് ചെയ്തു.',
       _ =>
-        "$greeting$name. I'm Jarvis, your personal assistant. It's $time. I can check your calendar, look up the latest news, and talk you through the weather before you head out. Your preferences are loaded.",
+        "$greeting$name. Allow me to introduce myself. I’m Jarvis, your personal AI assistant. I’m here to help with whatever you have in mind, twenty-four hours a day, seven days a week. It’s $time. Your personal preferences are now loaded.",
     };
   }
 
   Future<String> systemsLine() async => switch (await getSttLanguage()) {
         'ta-IN' => 'அனைத்து அமைப்புகளும் தயார். நாம் தொடங்கலாம்.',
         'ml-IN' => 'എല്ലാ സംവിധാനങ്ങളും തയ്യാറാണ്. നമുക്ക് തുടങ്ങാം.',
-        _ => 'All systems are online and ready when you are.'
+        _ => 'All systems are now fully operational.'
       };
 
   Future<double> getVolume() async =>

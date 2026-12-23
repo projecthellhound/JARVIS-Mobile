@@ -23,6 +23,11 @@ import java.util.Calendar
 import java.util.Date
 
 class MainActivity : FlutterActivity() {
+    private val access = mapOf(
+        "microphone" to Manifest.permission.RECORD_AUDIO,
+        "calendar" to Manifest.permission.READ_CALENDAR,
+        "location" to Manifest.permission.ACCESS_COARSE_LOCATION
+    )
     private var pending: (() -> Unit)? = null
     private var locationCleanup: (() -> Unit)? = null
 
@@ -30,6 +35,16 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "jarvis/launch").setMethodCallHandler { call, result ->
             when (call.method) {
+                "access" -> {
+                    result.success(access.mapValues { checkSelfPermission(it.value) == PackageManager.PERMISSION_GRANTED })
+                    return@setMethodCallHandler
+                }
+                "requestAccess" -> {
+                    val permission = access[call.argument<String>("key").orEmpty()]
+                    if (permission == null) result.error("invalid", null, null)
+                    else permitted(permission, result) { result.success(true) }
+                    return@setMethodCallHandler
+                }
                 "agenda" -> {
                     val tomorrow = call.argument<Boolean>("tomorrow") == true
                     permitted(Manifest.permission.READ_CALENDAR, result) { agenda(tomorrow, result) }
@@ -43,6 +58,8 @@ class MainActivity : FlutterActivity() {
             val intent = when (call.method) {
                 "calculator" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
                 "clock" -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
+                "appSettings" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", packageName, null))
                 "phone settings" -> Intent(Settings.ACTION_SETTINGS)
                 "calendar" -> Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon()
                     .appendPath("time").appendPath(System.currentTimeMillis().toString()).build())

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'screens/chat_screen.dart';
+import 'widgets/access_checklist.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'services/settings_service.dart';
 import 'theme/hud_theme.dart';
 
@@ -48,10 +50,51 @@ class _HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<_HomeShell> {
-  // No tab bar. The app is the core and the conversation; settings and the
-  // speed test are somewhere you go, not a permanent third of the chrome.
+  bool? ready;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() => ready = prefs.getBool('accessReviewed') ?? false);
+    }
+  }
+
+  Future<void> continueToJarvis() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('accessReviewed', true);
+    if (mounted) setState(() => ready = true);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ChatScreen(settingsService: widget.settingsService);
+    if (ready == null) return const Scaffold();
+    if (ready == true) {
+      return ChatScreen(settingsService: widget.settingsService);
+    }
+    return Scaffold(
+        body: SafeArea(
+            child: ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+      children: [
+        const Icon(Icons.tune, size: 42, color: Color(0xffff9d2e)),
+        const SizedBox(height: 20),
+        Text('Choose what Jarvis can access',
+            style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        const Text(
+            'Each permission is optional. Tap Allow to review Android’s prompt, or continue and decide later in Settings.'),
+        const SizedBox(height: 18),
+        const AccessChecklist(),
+        const SizedBox(height: 24),
+        FilledButton(
+            onPressed: continueToJarvis,
+            child: const Text('Continue to Jarvis')),
+      ],
+    )));
   }
 }

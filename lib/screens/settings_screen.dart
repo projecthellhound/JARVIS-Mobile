@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/update_service.dart';
+import '../widgets/access_checklist.dart';
 import 'speed_test_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -100,7 +101,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     setState(() {
       _checkingUpdate = false;
-      _updateStatus = update == null ? 'You are on the latest version.' : null;
+      _updateStatus = service.checkFailed
+          ? 'Could not reach GitHub. Try again later.'
+          : update == null
+              ? 'You are on the latest version.'
+              : null;
     });
     if (update != null) _offerUpdate(update);
   }
@@ -153,9 +158,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     if (go != true) return;
     final uri = Uri.parse(update.apkUrl);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else if (mounted) {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not open ${update.apkUrl}')),
       );
@@ -554,6 +560,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
+          const ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            leading: Icon(Icons.verified_user_outlined),
+            title: Text('Permissions'),
+            subtitle: Text('Microphone, calendar and location'),
+            children: [AccessChecklist()],
+          ),
+          const SizedBox(height: 16),
           // Section: Provider Selection
           _buildSectionHeader('SERVICE PROVIDER'),
           Container(

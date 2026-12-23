@@ -9,7 +9,10 @@ ToolResult card(String title, String text, {Uri? source, bool speak = false}) =>
 
 class AssistantTool {
   final String kind, query;
-  const AssistantTool(this.kind, [this.query = '']);
+  final bool rainQuestion;
+  final bool tomorrow;
+  const AssistantTool(this.kind,
+      [this.query = '', this.rainQuestion = false, this.tomorrow = false]);
   static const channel = MethodChannel('jarvis/launch');
 
   // Run only on direct user input. Never parse assistant replies or web content.
@@ -55,6 +58,48 @@ class AssistantTool {
           lower.contains(RegExp('tomorrow|நாளைய|നാളത്തെ'))
               ? 'tomorrow'
               : 'today');
+    }
+    // Strip conversational lead-ins without changing the spelling of a place.
+    final weatherText = text.replaceFirst(
+        RegExp(
+            r'^(?:(?:please|can you|could you|would you|see|tell me|find out|check|let me know|show me)\s+)+',
+            caseSensitive: false),
+        '');
+    final weather = RegExp(
+            r"^(?:(?:what(?:’s|s|\x27s| is| will be)|how(?:s|\x27s| is)|give me|is there|will it|is it|is it going to|will there be|do we have|are we expecting) )?(?:(?:the|any|a|chances?|of|possible|possibility|probability|for|current|today.s|tomorrow.s|local|some) )*(weather|temperature|forecast|rain(?:ing|fall)?|showers?|வானிலை|மழை|കാലാവസ്ഥ|മഴ)\b(.*)$",
+            caseSensitive: false)
+        .firstMatch(weatherText);
+    if (weather != null) {
+      var place = weather[2]!.trim();
+      place = place.replaceFirst(
+          RegExp(
+              r'^(?:(?:like|report|forecast|expected|possible|chances?|today|tomorrow|right now|now|in|at|for|around|near)\b\s*)+',
+              caseSensitive: false),
+          '');
+      place = place
+          .replaceFirst(
+              RegExp(
+                  r'(?:\s+(?:right now|today|tomorrow|now|please|tonight))+$',
+                  caseSensitive: false),
+              '')
+          .trim();
+      if ([
+        'here',
+        'near me',
+        'me',
+        'my location',
+        'my area',
+        'outside',
+        'my current location',
+        'my city'
+      ].contains(place.toLowerCase())) {
+        place = '';
+      }
+      return AssistantTool(
+          'weather',
+          place,
+          RegExp(r'rain|shower', caseSensitive: false).hasMatch(weather[1]!),
+          lower.contains('tomorrow'));
     }
     final onWiki = RegExp(r'^(?:look up |search (?:for )?)?(.+) on wikipedia$',
             caseSensitive: false)
@@ -231,13 +276,28 @@ class AssistantTool {
           'temperature_2m,weather_code,relative_humidity_2m,apparent_temperature',
       'daily': 'precipitation_probability_max,temperature_2m_max',
       'timezone': 'auto',
-      'forecast_days': '1'
+      'forecast_days': tomorrow ? '2' : '1'
     }));
     final current = forecast['current'];
     final feels = (current['apparent_temperature'] as num).round();
-    final rain = (forecast['daily']['precipitation_probability_max'][0] as num?)
-        ?.round();
-    final high = (forecast['daily']['temperature_2m_max'][0] as num).round();
+    final day = tomorrow ? 1 : 0;
+    final rain =
+        (forecast['daily']['precipitation_probability_max'][day] as num?)
+            ?.round();
+    final high = (forecast['daily']['temperature_2m_max'][day] as num).round();
+    if (tomorrow || rainQuestion) {
+      final when = tomorrow ? 'tomorrow' : 'today';
+      final text = switch (lang) {
+        'ta' =>
+          '$place. ${tomorrow ? "நாளை" : "இன்று"} மழை வாய்ப்பு ${rain == null ? "தெரியவில்லை" : "$rain சதவீதம்"}. அதிகபட்ச வெப்பநிலை $high டிகிரி.',
+        'ml' =>
+          '$place. ${tomorrow ? "നാളെ" : "ഇന്ന്"} മഴയ്ക്കുള്ള സാധ്യത ${rain == null ? "ലഭ്യമല്ല" : "$rain ശതമാനം"}. ഉയർന്ന താപനില $high ഡിഗ്രി.',
+        _ =>
+          "$place. ${rain == null ? 'I don’t have a rain estimate for $when.' : 'The peak chance of rain $when is $rain percent.'} The forecast high is $high degrees Celsius.${rain != null && rain >= 50 ? ' I’d take an umbrella.' : ''}"
+      };
+      return card('Forecast · Open-Meteo', text,
+          source: Uri.https('open-meteo.com'), speak: true);
+    }
     final outlook = switch (lang) {
       'ta' =>
         'இன்றைய அதிகபட்ச வெப்பநிலை $high டிகிரி. ${rain == null ? "" : "மழைக்கு $rain சதவீத வாய்ப்பு. ${rain >= 50 ? 'குடை எடுத்துக்கொள்ளுங்கள்.' : ''}"}',
