@@ -1072,8 +1072,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Expanded(
                 child: Text(
                   _appVersion.isEmpty
-                      ? 'J.A.R.V.I.S. Mobile'
-                      : 'J.A.R.V.I.S. Mobile $_appVersion',
+                      ? 'Jarvis'
+                      : 'Jarvis $_appVersion',
                   style: const TextStyle(
                       color: HudTheme.textSecondary, fontSize: 12),
                 ),

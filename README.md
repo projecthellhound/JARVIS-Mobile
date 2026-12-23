@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.2.1-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.2.2-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,7 +41,7 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-**[Jarvis 1.2.1](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.2.1)**
+**[Jarvis 1.2.2](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.2.2)**
 
 - Review optional microphone, calendar and approximate location access on first launch or in **Settings → Permissions**.
 - Ask about rain and current conditions in a named city without sharing your location. Jarvis reads the forecast aloud.

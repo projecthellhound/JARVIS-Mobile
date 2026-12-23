@@ -89,6 +89,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
             children: [
               if (busy) ...[
                 LinearProgressIndicator(
+                    backgroundColor: HudTheme.cyanDim,
                     value: ready || progress >= 1 ? null : progress,
                     color: HudTheme.cyan),
                 const SizedBox(height: 12),
@@ -112,15 +113,16 @@ class _UpdateDialogState extends State<UpdateDialog> {
         TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(busy ? 'Cancel' : 'Later')),
-        TextButton(
-            onPressed: busy ? null : act,
-            child: Text(permission
-                ? 'Open settings'
-                : ready
-                    ? 'Install'
-                    : error != null
-                        ? 'Retry'
-                        : 'Download ($mb MB)')),
+        if (!busy)
+          TextButton(
+              onPressed: act,
+              child: Text(permission
+                  ? 'Open settings'
+                  : ready
+                      ? 'Install'
+                      : error != null
+                          ? 'Retry'
+                          : 'Download ($mb MB)')),
       ],
     );
   }
