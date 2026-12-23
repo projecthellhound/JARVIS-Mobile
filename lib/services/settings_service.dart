@@ -67,7 +67,8 @@ class SettingsService {
   static const String _prefSpeakReplies = 'speak_replies';
   static const String _prefFallbackToPhoneVoice = 'fallback_to_phone_voice';
   static const String _prefSttLanguage = 'stt_language';
-  static const String _prefPreferOfflineRecognition = 'prefer_offline_recognition';
+  static const String _prefPreferOfflineRecognition =
+      'prefer_offline_recognition';
   static const String _prefFishUsageToday = 'fish_usage_today';
   static const String _prefFishUsageDate = 'fish_usage_date';
   static const String _prefFishUsageTotal = 'fish_usage_total';
@@ -77,7 +78,8 @@ class SettingsService {
   static const String _prefRoutingMode = 'routing_mode';
   static const String _prefFastModel = 'fast_model';
   static const String _prefDeepModel = 'deep_model';
-  static const String _prefModelsRejectingExtra = 'models_rejecting_extra_fields';
+  static const String _prefModelsRejectingExtra =
+      'models_rejecting_extra_fields';
 
   final FlutterSecureStorage _secureStorage;
   SharedPreferences? _prefs;
@@ -92,18 +94,71 @@ class SettingsService {
     return _prefs ??= await SharedPreferences.getInstance();
   }
 
+  Future<double> getVolume() async =>
+      ((await _getPrefs()).getDouble('voiceGain') ?? 1.0).clamp(0.0, 2.0);
+  Future<void> setVolume(double v) async {
+    await (await _getPrefs()).setDouble('voiceGain', v.clamp(0.0, 2.0));
+  }
+
+  Future<String> getAddress() async =>
+      (await _getPrefs()).getString('address') ?? 'Sir';
+  Future<void> setAddress(String value) async {
+    await (await _getPrefs()).setString('address', value.trim());
+  }
+
+  Future<String> conversationPrompt(String message) async {
+    var name = await getAddress();
+    final request = RegExp(
+            r"^(?:hey )?(?:jarvis[, ]+)?(?:please )?(?:(?:don['’]?t|do not) call me sir[, .]*|instead of sir[, ]*)?(?:please )?call me ([\p{L}\p{M}'’ -]{1,36})[.!?]*$",
+            caseSensitive: false,
+            unicode: true)
+        .firstMatch(message.trim());
+    if (request != null) {
+      name = request[1]!.trim().replaceFirst(
+          RegExp(r' (instead|from now on|please)$', caseSensitive: false), '');
+      await setAddress(name);
+    } else if (RegExp(
+            r"^(?:please )?(?:don['’]?t|do not|stop) (?:call|calling) me sir[.!?]*$",
+            caseSensitive: false)
+        .hasMatch(message.trim())) {
+      name = '';
+      await setAddress('');
+    }
+    final change = RegExp(
+            r'^(?:please )?(?:switch|revert|go back|change|speak|reply)(?: the language)?(?: to| in)? (english|tamil|malayalam)(?: itself)?(?: buddy| please)?[.!?]*$',
+            caseSensitive: false)
+        .firstMatch(message.trim());
+    if (change != null) {
+      await setSttLanguage(speechLanguages.entries
+          .firstWhere((e) => e.value.toLowerCase() == change[1]!.toLowerCase())
+          .key);
+    }
+    final lang = speechLanguages[await getSttLanguage()] ?? 'English';
+    final preference = name.isEmpty
+        ? 'Avoid honorifics and direct names.'
+        : 'Use the preferred name “$name” sparingly.';
+    final base = (await getSystemPrompt()).replaceFirst(
+        'Address the operator as "Sir" with refined respect.', '');
+    return '$base\nCurrent user preferences override default forms of address. $preference Reply in natural conversational $lang unless a translation is requested. Use native script, short spoken clauses and natural pauses. Avoid repetitive greetings. Never claim to have operated a device unless an action succeeded.';
+  }
+
+  Future<String> _providerSlot() async {
+    final id = await getProvider();
+    return id == 'nvidia' ? _keyApiKey : 'provider_key_$id';
+  }
+
   // ── Secure API Key ─────────────────────────────────────────
 
   Future<String> getApiKey() async {
     try {
-      return await _secureStorage.read(key: _keyApiKey) ?? '';
+      return await _secureStorage.read(key: await _providerSlot()) ?? '';
     } catch (_) {
       return '';
     }
   }
 
   Future<void> setApiKey(String key) async {
-    await _secureStorage.write(key: _keyApiKey, value: key.trim());
+    await _secureStorage.write(key: await _providerSlot(), value: key.trim());
   }
 
   // ── Fish Audio API Key ─────────────────────────────────────
@@ -302,7 +357,9 @@ class SettingsService {
 
   Future<String> getModel() async {
     final prefs = await _getPrefs();
-    return prefs.getString(_prefModel) ?? kDefaultModel;
+    final value = prefs.getString(_prefModel);
+    if (value == 'nvidia/nemotron-3.5-bolt-e4b') return kDefaultFastModel;
+    return value ?? kDefaultModel;
   }
 
   Future<void> setModel(String model) async {
@@ -324,7 +381,12 @@ class SettingsService {
 
   Future<String> getFastModel() async {
     final prefs = await _getPrefs();
-    return prefs.getString(_prefFastModel) ?? kDefaultFastModel;
+    final value = prefs.getString(_prefFastModel);
+    return value == null ||
+            value.isEmpty ||
+            value == 'nvidia/nemotron-3.5-bolt-e4b'
+        ? kDefaultFastModel
+        : value;
   }
 
   Future<void> setFastModel(String model) async {
@@ -458,7 +520,8 @@ class SettingsService {
 
   Future<void> markModelRejectsExtraFields(String modelId) async {
     final prefs = await _getPrefs();
-    final current = (prefs.getStringList(_prefModelsRejectingExtra) ?? []).toSet();
+    final current =
+        (prefs.getStringList(_prefModelsRejectingExtra) ?? []).toSet();
     current.add(modelId.trim());
     await prefs.setStringList(_prefModelsRejectingExtra, current.toList());
   }

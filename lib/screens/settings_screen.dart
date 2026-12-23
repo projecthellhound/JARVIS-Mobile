@@ -12,12 +12,14 @@ import 'speed_test_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final SettingsService settingsService;
+  final Future<void> Function(String)? preview;
   final VoidCallback? onSettingsChanged;
 
   const SettingsScreen({
     super.key,
     required this.settingsService,
     this.onSettingsChanged,
+    this.preview,
   });
 
   @override
@@ -25,6 +27,10 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  bool _previewing = false;
+  bool _ready = false;
+  double _gain = 1, _pace = kDefaultSpeechSpeed;
+  final _name = TextEditingController();
   final _apiKeyCtl = TextEditingController();
   final _baseUrlCtl = TextEditingController();
   final _modelCtl = TextEditingController();
@@ -116,8 +122,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             Text(
               'You are on v${update.currentVersion}.',
-              style: const TextStyle(
-                  color: HudTheme.textSecondary, fontSize: 13),
+              style:
+                  const TextStyle(color: HudTheme.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 10),
             // Worth stating plainly: the usual fear with a sideloaded app is
@@ -157,6 +163,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadSettings() async {
+    final gain = await widget.settingsService.getVolume();
+    final pace = await widget.settingsService.getSpeechSpeed();
+    final name = await widget.settingsService.getAddress();
     final apiKey = await widget.settingsService.getApiKey();
     final provider = await widget.settingsService.getProvider();
     final baseUrl = await widget.settingsService.getBaseUrl();
@@ -173,7 +182,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final speakReplies = await widget.settingsService.getSpeakReplies();
     final fallback = await widget.settingsService.getFallbackToPhoneVoice();
     final sttLang = await widget.settingsService.getSttLanguage();
-    final preferOffline = await widget.settingsService.getPreferOfflineRecognition();
+    final preferOffline =
+        await widget.settingsService.getPreferOfflineRecognition();
     final fishCap = await widget.settingsService.getFishDailyCap();
     final usageToday = await widget.settingsService.getFishUsageToday();
     final usageTotal = await widget.settingsService.getFishUsageTotal();
@@ -183,10 +193,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     if (!mounted) return;
     setState(() {
+      _ready = true;
+      _gain = gain;
+      _pace = pace;
+      _name.text = name;
       _apiKeyCtl.text = apiKey;
       _provider = provider;
       _baseUrlCtl.text = baseUrl;
-      _modelCtl.text = model;
+      _modelCtl.text = provider == 'nvidia' && routingMode != 'manual'
+          ? (routingMode == 'deep' ? deepModel : fastModel)
+          : model;
       _tempCtl.text = temp.toString();
       _topPCtl.text = topP.toString();
       _maxTokensCtl.text = maxTok.toString();
@@ -210,24 +226,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveSettings() async {
-    await widget.settingsService.setApiKey(_apiKeyCtl.text);
-    await widget.settingsService.setProvider(_provider);
+    if (!_ready) return;
     await widget.settingsService.setBaseUrl(_baseUrlCtl.text);
     await widget.settingsService.setModel(_modelCtl.text);
-    await widget.settingsService.setTemperature(double.tryParse(_tempCtl.text) ?? kDefaultTemperature);
-    await widget.settingsService.setTopP(double.tryParse(_topPCtl.text) ?? kDefaultTopP);
-    await widget.settingsService.setMaxTokens(int.tryParse(_maxTokensCtl.text) ?? kDefaultMaxTokens);
+    await widget.settingsService
+        .setTemperature(double.tryParse(_tempCtl.text) ?? kDefaultTemperature);
+    await widget.settingsService
+        .setTopP(double.tryParse(_topPCtl.text) ?? kDefaultTopP);
+    await widget.settingsService
+        .setMaxTokens(int.tryParse(_maxTokensCtl.text) ?? kDefaultMaxTokens);
     await widget.settingsService.setExtraFields(_extraFieldsCtl.text);
     await widget.settingsService.setSystemPrompt(_systemPromptCtl.text);
-    await widget.settingsService.setMaxTurns(int.tryParse(_maxTurnsCtl.text) ?? 8);
-    await widget.settingsService.setFishApiKey(_fishApiKeyCtl.text);
+    await widget.settingsService
+        .setMaxTurns(int.tryParse(_maxTurnsCtl.text) ?? 8);
+
     await widget.settingsService.setFishVoiceId(_fishVoiceIdCtl.text);
     await widget.settingsService.setFishModel(_fishModelCtl.text);
     await widget.settingsService.setSpeakReplies(_speakReplies);
     await widget.settingsService.setFallbackToPhoneVoice(_fallbackToPhoneVoice);
     await widget.settingsService.setSttLanguage(_sttLangCtl.text);
-    await widget.settingsService.setPreferOfflineRecognition(_preferOfflineRecognition);
-    await widget.settingsService.setFishDailyCap(int.tryParse(_fishDailyCapCtl.text) ?? 0);
+    await widget.settingsService
+        .setPreferOfflineRecognition(_preferOfflineRecognition);
+    await widget.settingsService
+        .setFishDailyCap(int.tryParse(_fishDailyCapCtl.text) ?? 0);
     await widget.settingsService.setRoutingMode(_routingMode);
     await widget.settingsService.setFastModel(_fastModelCtl.text);
     await widget.settingsService.setDeepModel(_deepModelCtl.text);
@@ -253,13 +274,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final api = NvidiaApiService();
     try {
       final elapsed = await api.testConnection(
+        model: _provider == 'nvidia' && _routingMode != 'manual'
+            ? (_routingMode == 'deep' ? _deepModelCtl.text : _fastModelCtl.text)
+            : _modelCtl.text,
         apiKey: key,
         baseUrl: _baseUrlCtl.text,
       );
       if (!mounted) return;
       setState(() {
         _connectionSuccess = true;
-        _connectionStatus = 'Connected successfully! TTFT: ${elapsed.inMilliseconds} ms';
+        _connectionStatus =
+            'Connected successfully! TTFT: ${elapsed.inMilliseconds} ms';
       });
     } catch (e) {
       if (!mounted) return;
@@ -287,14 +312,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _loadingModels = true);
     final api = NvidiaApiService();
     try {
-      final models = await api.listModels(
+      var models = await api.listModels(
         apiKey: key,
         baseUrl: _baseUrlCtl.text,
       );
+      if (_provider == 'nvidia') {
+        final candidates =
+            [kDefaultFastModel, kDefaultDeepModel].where(models.contains);
+        final results = await Future.wait(candidates.map((id) async {
+          final probe = NvidiaApiService();
+          try {
+            await probe
+                .streamChat(
+                    apiKey: key,
+                    baseUrl: _baseUrlCtl.text,
+                    model: id,
+                    maxTokens: 64,
+                    messages: [
+                      ChatMessage(role: 'user', content: 'Say OK only.')
+                    ])
+                .firstWhere((t) => !t.isReasoning && t.text.trim().isNotEmpty)
+                .timeout(const Duration(seconds: 8));
+            return id;
+          } catch (_) {
+            return null;
+          } finally {
+            probe.dispose();
+          }
+        }));
+        models = results.whereType<String>().toList();
+      }
       if (!mounted) return;
       if (models.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No models returned by endpoint.')),
+          const SnackBar(
+              content:
+                  Text('No responsive chat models found. Try again shortly.')),
         );
         return;
       }
@@ -347,24 +400,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   itemCount: models.length,
                   itemBuilder: (ctx, i) {
                     final m = models[i];
-                    final isDefault = m == kDefaultModel;
+                    final isDefault = m == kDefaultFastModel;
                     return ListTile(
                       title: Text(
                         m,
                         style: TextStyle(
                           fontSize: 13,
-                          color: isDefault ? HudTheme.cyan : HudTheme.textPrimary,
-                          fontWeight: isDefault ? FontWeight.bold : FontWeight.normal,
+                          color:
+                              isDefault ? HudTheme.cyan : HudTheme.textPrimary,
+                          fontWeight:
+                              isDefault ? FontWeight.bold : FontWeight.normal,
                         ),
                       ),
                       trailing: isDefault
                           ? const Text(
                               'DEFAULT',
-                              style: TextStyle(color: HudTheme.orange, fontSize: 10, fontWeight: FontWeight.bold),
+                              style: TextStyle(
+                                  color: HudTheme.orange,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold),
                             )
                           : null,
                       onTap: () {
-                        setState(() => _modelCtl.text = m);
+                        setState(() {
+                          _modelCtl.text = m;
+                          if (_provider == 'nvidia') _routingMode = 'manual';
+                        });
                         _saveSettings();
                         Navigator.pop(ctx);
                       },
@@ -384,7 +445,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _systemPromptCtl.text = kDefaultSystemPrompt);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Persona prompt reset to default J.A.R.V.I.S. voice tone.')),
+        const SnackBar(
+            content: Text(
+                'Persona prompt reset to default J.A.R.V.I.S. voice tone.')),
       );
     }
   }
@@ -402,11 +465,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('CANCEL', style: TextStyle(color: HudTheme.textMuted)),
+            child: const Text('CANCEL',
+                style: TextStyle(color: HudTheme.textMuted)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('CLEAR ALL', style: TextStyle(color: HudTheme.danger)),
+            child: const Text('CLEAR ALL',
+                style: TextStyle(color: HudTheme.danger)),
           ),
         ],
       ),
@@ -418,7 +483,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.onSettingsChanged?.call();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('All keys, settings, and conversation history cleared.')),
+          const SnackBar(
+              content: Text(
+                  'All keys, settings, and conversation history cleared.')),
         );
       }
     }
@@ -440,6 +507,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _fishModelCtl.dispose();
     _sttLangCtl.dispose();
     _fishDailyCapCtl.dispose();
+    _name.dispose();
     _fastModelCtl.dispose();
     _deepModelCtl.dispose();
     super.dispose();
@@ -447,22 +515,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_ready) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
         actions: [
           // The speed test is a diagnostic, not a destination — it belongs
           // here rather than taking a third of the app's navigation.
-          IconButton(
-            icon: const Icon(Icons.speed_outlined, color: HudTheme.textSecondary),
-            tooltip: 'Model speed test',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) =>
-                    SpeedTestScreen(settingsService: widget.settingsService),
+          if (_provider == "nvidia")
+            IconButton(
+              icon: const Icon(Icons.speed_outlined,
+                  color: HudTheme.textSecondary),
+              tooltip: 'Model speed test',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      SpeedTestScreen(settingsService: widget.settingsService),
+                ),
               ),
             ),
-          ),
         ],
       ),
       body: ListView(
@@ -486,29 +559,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   for (final p in kChatProviders)
                     DropdownMenuItem(value: p.id, child: Text(p.label)),
                 ],
-                onChanged: (val) {
-                  if (val == null) return;
-                  final previous = providerById(_provider);
+                onChanged: (val) async {
+                  if (val == null || val == _provider) return;
+                  setState(() => _ready = false);
+                  final cfg = widget.settingsService;
                   final chosen = providerById(val);
-                  setState(() {
-                    _provider = val;
-                    // Picking a provider should be the whole job: adopt its
-                    // endpoint, model and vendor extras unless the operator
-                    // typed something of their own.
-                    if (_baseUrlCtl.text.trim().isEmpty ||
-                        _baseUrlCtl.text.trim() == previous.baseUrl) {
-                      _baseUrlCtl.text = chosen.baseUrl;
-                    }
-                    if (_modelCtl.text.trim().isEmpty ||
-                        _modelCtl.text.trim() == previous.defaultModel) {
-                      _modelCtl.text = chosen.defaultModel;
-                    }
-                    if (_extraFieldsCtl.text.trim().isEmpty ||
-                        _extraFieldsCtl.text.trim() == previous.extraFields) {
-                      _extraFieldsCtl.text = chosen.extraFields;
-                    }
-                  });
-                  _saveSettings();
+                  await cfg.setProvider(val);
+                  await cfg.setBaseUrl(chosen.baseUrl);
+                  await cfg.setModel(chosen.defaultModel);
+                  await cfg.setExtraFields(chosen.extraFields);
+                  if (mounted) await _loadSettings();
                 },
               ),
             ),
@@ -520,20 +580,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
           TextField(
             controller: _apiKeyCtl,
             obscureText: _obscureApiKey,
-            onChanged: (_) => _saveSettings(),
+            autocorrect: false,
+            enableSuggestions: false,
+            onChanged: widget.settingsService.setApiKey,
             decoration: InputDecoration(
               labelText: 'API Key',
-              hintText: 'nvapi-...',
+              hintText: 'Provider API key',
               suffixIcon: IconButton(
                 icon: Icon(
                   _obscureApiKey ? Icons.visibility_off : Icons.visibility,
                   color: HudTheme.cyan,
                   size: 20,
                 ),
-                onPressed: () => setState(() => _obscureApiKey = !_obscureApiKey),
+                onPressed: () =>
+                    setState(() => _obscureApiKey = !_obscureApiKey),
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _fishApiKeyCtl,
+            obscureText: _obscureFishKey,
+            autocorrect: false,
+            enableSuggestions: false,
+            onChanged: widget.settingsService.setFishApiKey,
+            decoration: InputDecoration(
+              labelText: 'Fish Audio API Key',
+              hintText: 'Enter Fish Audio key for neural voice...',
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscureFishKey ? Icons.visibility_off : Icons.visibility,
+                  color: HudTheme.cyan,
+                  size: 20,
+                ),
+                onPressed: () =>
+                    setState(() => _obscureFishKey = !_obscureFishKey),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+              'Choose a hosted provider and enter both keys. Changes save automatically.',
+              style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -580,7 +668,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _baseUrlCtl.text.trim().isEmpty
                         ? providerById(_provider).baseUrl
                         : _baseUrlCtl.text.trim(),
-                    style: const TextStyle(color: HudTheme.textMuted, fontSize: 11),
+                    style: const TextStyle(
+                        color: HudTheme.textMuted, fontSize: 11),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -595,7 +684,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ? const SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: HudTheme.cyan),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: HudTheme.cyan),
                   )
                 : const Icon(Icons.cable, size: 18),
             label: Text(_testingConnection ? 'TESTING...' : 'TEST CONNECTION'),
@@ -625,6 +715,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           const SizedBox(height: 20),
 
+          _buildSectionHeader('SPEECH & ADDRESS'),
+          Text('Voice volume   ${(_gain * 100).round()}%'),
+          Slider(
+              value: _gain,
+              min: 0,
+              max: 2,
+              divisions: 40,
+              label: '${(_gain * 100).round()}%',
+              onChanged: (v) => setState(() => _gain = v),
+              onChangeEnd: widget.settingsService.setVolume),
+          if (_gain > 1)
+            const Text('Boost applies to PCM playback. Loud peaks are limited.',
+                style: TextStyle(fontSize: 12, color: HudTheme.orange)),
+          Text('Speaking rate   ${_pace.toStringAsFixed(2)}×'),
+          Slider(
+              value: _pace,
+              min: kMinSpeechSpeed,
+              max: kMaxSpeechSpeed,
+              divisions: 30,
+              onChanged: (v) => setState(() => _pace = v),
+              onChangeEnd: widget.settingsService.setSpeechSpeed),
+          DropdownButtonFormField<String>(
+              initialValue: _sttLangCtl.text,
+              decoration: const InputDecoration(
+                  labelText: 'Listening and speaking language'),
+              items: [
+                for (final entry in speechLanguages.entries)
+                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+                if (!speechLanguages.containsKey(_sttLangCtl.text))
+                  DropdownMenuItem(
+                      value: _sttLangCtl.text, child: Text(_sttLangCtl.text))
+              ],
+              onChanged: (v) {
+                if (v != null) {
+                  setState(() => _sttLangCtl.text = v);
+                  widget.settingsService.setSttLanguage(v);
+                }
+              }),
+          const Text(
+              'English uses Fish Audio. Tamil and Malayalam use the installed Android speech voices.',
+              style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
+          if (widget.preview != null)
+            TextButton.icon(
+                onPressed: _previewing
+                    ? null
+                    : () async {
+                        setState(() => _previewing = true);
+                        try {
+                          await widget.preview!(switch (_sttLangCtl.text) {
+                            'ta-IN' =>
+                              'வணக்கம். உங்களுக்கு என்ன உதவி வேண்டும்?',
+                            'ml-IN' => 'നമസ്കാരം. ഞാൻ എങ്ങനെ സഹായിക്കട്ടെ?',
+                            _ => 'Good evening. How may I help?'
+                          });
+                        } finally {
+                          if (mounted) setState(() => _previewing = false);
+                        }
+                      },
+                icon: const Icon(Icons.volume_up_outlined),
+                label: Text(_previewing ? 'Playing…' : 'Preview voice')),
+          const SizedBox(height: 14),
+          TextField(
+              controller: _name,
+              onChanged: widget.settingsService.setAddress,
+              maxLength: 36,
+              decoration: const InputDecoration(
+                  labelText: 'Call me',
+                  helperText: 'Leave blank to skip honorifics')),
           // Section: Model Configuration
           _buildSectionHeader('MODEL CONFIGURATION'),
           Row(
@@ -632,10 +790,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Expanded(
                 child: TextField(
                   controller: _modelCtl,
+                  readOnly: _provider == 'nvidia',
+                  onTap: _provider == 'nvidia' && !_loadingModels
+                      ? _loadModels
+                      : null,
                   onChanged: (_) => _saveSettings(),
                   decoration: const InputDecoration(
                     labelText: 'Model ID',
-                    helperText: 'Desktop default: nvidia/nemotron-3-ultra-550b-a55b',
+                    helperText: 'Refresh checks NVIDIA with two short prompts.',
                   ),
                 ),
               ),
@@ -645,7 +807,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? const SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: HudTheme.cyan),
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: HudTheme.cyan),
                       )
                     : const Icon(Icons.sync, color: HudTheme.cyan),
                 tooltip: 'Load models from server',
@@ -656,68 +819,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 16),
 
           // Dynamic Model Routing (Single Key)
-          _buildSectionHeader('DYNAMIC MODEL ROUTER (SINGLE NVIDIA KEY)'),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: HudTheme.bgRaised,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: HudTheme.borderSubtle),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _routingMode,
-                dropdownColor: HudTheme.bgRaised,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(
-                    value: 'auto',
-                    child: Text('Auto (Smart Route - Recommended)'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'fast',
-                    child: Text('Always Fast Tier (Bolt 4B / Laguna)'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'deep',
-                    child: Text('Always Deep Tier (Nemotron 550B)'),
-                  ),
-                ],
-                onChanged: (val) {
-                  if (val == null) return;
-                  setState(() => _routingMode = val);
-                  _saveSettings();
-                },
+          if (_provider == 'nvidia') ...[
+            _buildSectionHeader('NVIDIA ROUTING'),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: HudTheme.bgRaised,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: HudTheme.borderSubtle),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _routingMode,
+                  dropdownColor: HudTheme.bgRaised,
+                  isExpanded: true,
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'manual', child: Text('Selected model only')),
+                    DropdownMenuItem(
+                      value: 'auto',
+                      child: Text('Auto (Smart Route - Recommended)'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'fast',
+                      child: Text('Lightning'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'deep',
+                      child: Text('Ultra'),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    if (val == null) return;
+                    setState(() {
+                      _routingMode = val;
+                      if (val != 'manual') {
+                        _modelCtl.text = val == 'deep'
+                            ? _deepModelCtl.text
+                            : _fastModelCtl.text;
+                      }
+                    });
+                    _saveSettings();
+                  },
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _fastModelCtl,
-            onChanged: (_) => _saveSettings(),
-            decoration: const InputDecoration(
-              labelText: 'Fast Reflex Model (Voice & Quick Talk)',
-              helperText: 'Default: nvidia/nemotron-3.5-bolt-e4b (or poolside/laguna-xs-2.1)',
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _deepModelCtl,
-            onChanged: (_) => _saveSettings(),
-            decoration: const InputDecoration(
-              labelText: 'Deep Frontier Model (Analysis / Code / OSINT)',
-              helperText: 'Default: nvidia/nemotron-3-ultra-550b-a55b',
-            ),
-          ),
-          const SizedBox(height: 16),
-
+            const SizedBox(height: 12),
+          ],
           // Temperature & Top P
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _tempCtl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
                   onChanged: (_) => _saveSettings(),
                   decoration: const InputDecoration(
                     labelText: 'Temperature',
@@ -729,7 +885,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Expanded(
                 child: TextField(
                   controller: _topPCtl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
                   onChanged: (_) => _saveSettings(),
                   decoration: const InputDecoration(
                     labelText: 'top_p',
@@ -778,7 +935,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (_) => _saveSettings(),
             decoration: const InputDecoration(
               labelText: 'Extra request fields (JSON)',
-              helperText: 'Desktop sends: {"chat_template_kwargs":{"thinking":false}}',
+              helperText:
+                  'Desktop sends: {"chat_template_kwargs":{"thinking":false}}',
               helperMaxLines: 2,
             ),
           ),
@@ -791,7 +949,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _buildSectionHeader('PERSONA / SYSTEM PROMPT'),
               TextButton(
                 onPressed: _resetSystemPrompt,
-                child: const Text('Reset to default', style: TextStyle(color: HudTheme.orange, fontSize: 11)),
+                child: const Text('Reset to default',
+                    style: TextStyle(color: HudTheme.orange, fontSize: 11)),
               ),
             ],
           ),
@@ -808,24 +967,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           // Section: Voice Configuration
           _buildSectionHeader('VOICE CONFIGURATION'),
-          TextField(
-            controller: _fishApiKeyCtl,
-            obscureText: _obscureFishKey,
-            onChanged: (_) => _saveSettings(),
-            decoration: InputDecoration(
-              labelText: 'Fish Audio API Key (Optional)',
-              hintText: 'Enter Fish Audio key for neural voice...',
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscureFishKey ? Icons.visibility_off : Icons.visibility,
-                  color: HudTheme.cyan,
-                  size: 20,
-                ),
-                onPressed: () => setState(() => _obscureFishKey = !_obscureFishKey),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -837,7 +978,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onPressed: () {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('Get free key from: https://fish.audio/app/developers'),
+                      content: Text(
+                          'Get free key from: https://fish.audio/app/developers'),
                     ),
                   );
                 },
@@ -879,8 +1021,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 12),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Speak replies', style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
-            subtitle: const Text('Automatically synthesize spoken responses', style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
+            title: const Text('Speak replies',
+                style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
+            subtitle: const Text('Automatically synthesize spoken responses',
+                style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
             value: _speakReplies,
             activeThumbColor: HudTheme.cyan,
             onChanged: (v) {
@@ -890,8 +1034,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Fall back to phone voice if Fish fails', style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
-            subtitle: const Text('Uses Android system TTS if Fish Audio key is missing, empty, or exhausted', style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
+            title: const Text('Fall back to phone voice if Fish fails',
+                style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
+            subtitle: const Text(
+                'Uses Android system TTS if Fish Audio key is missing, empty, or exhausted',
+                style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
             value: _fallbackToPhoneVoice,
             activeThumbColor: HudTheme.cyan,
             onChanged: (v) {
@@ -900,18 +1047,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
           const SizedBox(height: 8),
-          TextField(
-            controller: _sttLangCtl,
-            onChanged: (_) => _saveSettings(),
-            decoration: const InputDecoration(
-              labelText: 'Speech Recognition Language',
-              helperText: 'Default: en-US',
-            ),
-          ),
-          const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Prefer offline recognition', style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
+            title: const Text('Prefer offline recognition',
+                style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
             subtitle: const Text(
               'On-device recognition keeps audio on the phone; otherwise Android may send audio to Google speech service.',
               style: TextStyle(color: HudTheme.textSecondary, fontSize: 12),
@@ -930,7 +1069,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (_) => _saveSettings(),
             decoration: const InputDecoration(
               labelText: 'Daily Character Cap (0 = Unlimited)',
-              helperText: 'Protects Fish Audio credits by switching to phone voice when exceeded',
+              helperText:
+                  'Protects Fish Audio credits by switching to phone voice when exceeded',
             ),
           ),
           const SizedBox(height: 12),
@@ -987,8 +1127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 _updateStatus!,
-                style: const TextStyle(
-                    color: HudTheme.textMuted, fontSize: 11),
+                style: const TextStyle(color: HudTheme.textMuted, fontSize: 11),
               ),
             ),
           const SizedBox(height: 24),

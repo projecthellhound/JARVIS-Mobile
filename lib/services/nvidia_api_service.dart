@@ -117,7 +117,8 @@ class NvidiaApiService {
   }
 
   /// Sanitized user-friendly error formatter that never exposes keys.
-  static String formatHttpError(int statusCode, String? body, Map<String, String>? headers) {
+  static String formatHttpError(
+      int statusCode, String? body, Map<String, String>? headers) {
     if (statusCode == 401 || statusCode == 403) {
       return 'Authentication failed ($statusCode). Please verify your NVIDIA API key in Settings.';
     }
@@ -144,10 +145,11 @@ class NvidiaApiService {
   Future<Duration> testConnection({
     required String apiKey,
     String baseUrl = kDefaultBaseUrl,
+    String model = kDefaultModel,
   }) async {
     final url = resolveUrl(baseUrl, '/chat/completions');
     final body = {
-      'model': kDefaultModel,
+      'model': model,
       'messages': [
         {'role': 'user', 'content': 'hi'}
       ],
@@ -164,24 +166,28 @@ class NvidiaApiService {
 
     final sw = Stopwatch()..start();
     try {
-      final response = await _client.send(request).timeout(const Duration(seconds: 15));
+      final response =
+          await _client.send(request).timeout(const Duration(seconds: 15));
       sw.stop();
       if (response.statusCode != 200) {
         final errText = await response.stream.bytesToString();
-        throw Exception(formatHttpError(response.statusCode, errText, response.headers));
+        throw Exception(
+            formatHttpError(response.statusCode, errText, response.headers));
       }
       return sw.elapsed;
     } on TimeoutException {
-      throw Exception('Connection timed out after 15 seconds. Check network and endpoint.');
+      throw Exception(
+          'Connection timed out after 15 seconds. Check network and endpoint.');
     } catch (e) {
       if (e is Exception &&
           (e.toString().contains('Authentication') ||
-           e.toString().contains('Rate limit') ||
-           e.toString().contains('401') ||
-           e.toString().contains('403'))) {
+              e.toString().contains('Rate limit') ||
+              e.toString().contains('401') ||
+              e.toString().contains('403'))) {
         rethrow;
       }
-      throw Exception('Connection failed. Please check your network and base URL.');
+      throw Exception(
+          'Connection failed. Please check your network and base URL.');
     }
   }
 
@@ -197,10 +203,12 @@ class NvidiaApiService {
       });
 
     try {
-      final response = await _client.send(request).timeout(const Duration(seconds: 12));
+      final response =
+          await _client.send(request).timeout(const Duration(seconds: 12));
       final responseBody = await response.stream.bytesToString();
       if (response.statusCode != 200) {
-        throw Exception(formatHttpError(response.statusCode, responseBody, response.headers));
+        throw Exception(formatHttpError(
+            response.statusCode, responseBody, response.headers));
       }
       final json = jsonDecode(responseBody) as Map<String, dynamic>;
       final data = json['data'] as List<dynamic>?;
@@ -268,27 +276,31 @@ class NvidiaApiService {
     try {
       response = await send(extraFieldsJson);
     } catch (e) {
-      throw Exception('Network connection error. Check your internet connection.');
+      throw Exception(
+          'Network connection error. Check your internet connection.');
     }
 
     // Retry once without the extra fields if they are what was refused. The
     // decision is made here, before a single token is yielded, so the retry
     // can never duplicate output.
-    final refusedExtras = (response.statusCode == 400 || response.statusCode == 422) &&
-        extraFieldsJson.trim().isNotEmpty;
+    final refusedExtras =
+        (response.statusCode == 400 || response.statusCode == 422) &&
+            extraFieldsJson.trim().isNotEmpty;
     if (refusedExtras) {
       await response.stream.drain<void>();
       onExtrasRejected?.call();
       try {
         response = await send('');
       } catch (e) {
-        throw Exception('Network connection error. Check your internet connection.');
+        throw Exception(
+            'Network connection error. Check your internet connection.');
       }
     }
 
     if (response.statusCode != 200) {
       final errBody = await response.stream.bytesToString();
-      throw Exception(formatHttpError(response.statusCode, errBody, response.headers));
+      throw Exception(
+          formatHttpError(response.statusCode, errBody, response.headers));
     }
 
     var isFirst = true;
@@ -312,11 +324,13 @@ class NvidiaApiService {
           final choices = json['choices'] as List<dynamic>?;
           if (choices == null || choices.isEmpty) continue;
 
-          final delta = (choices[0] as Map<String, dynamic>)['delta'] as Map<String, dynamic>?;
+          final delta = (choices[0] as Map<String, dynamic>)['delta']
+              as Map<String, dynamic>?;
           if (delta == null) continue;
 
           // Check reasoning / thinking tokens
-          final reasoningText = delta['reasoning'] as String? ?? delta['reasoning_content'] as String?;
+          final reasoningText = delta['reasoning'] as String? ??
+              delta['reasoning_content'] as String?;
           if (reasoningText != null && reasoningText.isNotEmpty) {
             yield StreamToken(
               text: reasoningText,
@@ -385,13 +399,17 @@ class NvidiaApiService {
 
         // Check embedded XML think tags: <think>...</think>
         final rawText = token.text;
-        if (rawText.contains('<think>') || rawText.contains('<thinking>') || rawText.contains('<reasoning>')) {
+        if (rawText.contains('<think>') ||
+            rawText.contains('<thinking>') ||
+            rawText.contains('<reasoning>')) {
           inReasoningTag = true;
           streamedReasoning = true;
         }
 
         if (inReasoningTag) {
-          if (rawText.contains('</think>') || rawText.contains('</thinking>') || rawText.contains('</reasoning>')) {
+          if (rawText.contains('</think>') ||
+              rawText.contains('</thinking>') ||
+              rawText.contains('</reasoning>')) {
             inReasoningTag = false;
           }
           continue;

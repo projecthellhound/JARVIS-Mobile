@@ -8,7 +8,8 @@ import '../services/settings_service.dart';
 import '../services/voice_service.dart';
 import '../theme/hud_theme.dart';
 import 'settings_screen.dart';
-import '../widgets/jarvis_core_shader.dart';
+import '../widgets/amber.dart';
+import 'dart:math' as math;
 
 class ChatScreen extends StatefulWidget {
   final SettingsService settingsService;
@@ -24,14 +25,31 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
+class _ChatScreenState extends State<ChatScreen>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final List<ChatMessage> _messages = [];
   final _inputCtl = TextEditingController();
   final _scrollCtl = ScrollController();
 
   late final VoiceService _voiceService;
-  late final AnimationController _pulseController;
-  late final Animation<double> _pulseAnimation;
+  late final _clock =
+      AnimationController(vsync: this, duration: const Duration(hours: 1));
+  late final _boot = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 8780))
+    ..forward();
+  late final _suit = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 720));
+  double _dockX = .5;
+  double yaw = -.24, zoom = 1, baseZoom = 1;
+  Phase? flash;
+  Timer? timer;
+  void signal(Phase p) {
+    timer?.cancel();
+    setState(() => flash = p);
+    timer = Timer(const Duration(milliseconds: 950), () {
+      if (mounted) setState(() => flash = null);
+    });
+  }
 
   /// How far the transcript has been pulled into view: 0 is voice-only with
   /// the core centred, 1 is the conversation with the core parked.
@@ -40,6 +58,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   /// J.A.R.V.I.S. should not shove a wall of text in front of you.
   late final AnimationController _reveal;
 
+  DateTime? _fastRetryAt;
   bool _isStreaming = false;
   String _streamBuffer = '';
   StreamSubscription<StreamToken>? _streamSubscription;
@@ -56,6 +75,20 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   int _turnId = 0;
 
   // Voice-first UI state
+  bool _needsSetup = false;
+  Future<void> _settings() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen(
+            settingsService: widget.settingsService,
+            preview: (text) async {
+              if (_isStreaming || _isHoldingMic) return;
+              await _voiceService.stopPlayback();
+              await _voiceService.speakText(text, overrideSpeakReplies: true);
+            })));
+    final key = await widget.settingsService.getApiKey();
+    if (mounted) setState(() => _needsSetup = key.isEmpty);
+  }
+
   bool _voiceMode = true;
   bool _speakerMuted = false;
   bool _isHoldingMic = false;
@@ -68,7 +101,9 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _voiceService = widget.voiceService ?? VoiceService(settingsService: widget.settingsService);
+    WidgetsBinding.instance.addObserver(this);
+    _voiceService = widget.voiceService ??
+        VoiceService(settingsService: widget.settingsService);
     _voiceService.onNotice = (notice) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -80,18 +115,18 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       );
     };
 
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.15).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-
+    _clock.repeat();
+    _boot.addStatusListener((s) {
+      if (mounted) setState(() {});
+    });
     _reveal = AnimationController(vsync: this, value: 0);
 
     _loadHistory();
+    if (widget.voiceService == null) {
+      widget.settingsService.getApiKey().then((key) {
+        if (mounted && key.isEmpty) setState(() => _needsSetup = true);
+      });
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -104,9 +139,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     _scrollToBottom();
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool force = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollCtl.hasClients) {
+      if (_scrollCtl.hasClients &&
+          (force || _scrollCtl.position.extentAfter < 160)) {
         _scrollCtl.animateTo(
           _scrollCtl.position.maxScrollExtent,
           duration: const Duration(milliseconds: 250),
@@ -126,25 +162,48 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   Future<void> _sendUserQuery(String text, {bool isVoice = false}) async {
     if (text.isEmpty || _isStreaming) return;
 
+    // Only direct user commands can reach the native allowlist.
+    final action = RegExp(
+            r'^(?:jarvis[, ]+)?(?:please )?open (?:the )?(calculator|clock|phone settings)[.!?]*$',
+            caseSensitive: false)
+        .firstMatch(text.trim());
+    if (action != null) {
+      await _voiceService.stopPlayback();
+      final opened = await const MethodChannel('jarvis/launch')
+          .invokeMethod<bool>(action[1]!.toLowerCase());
+      if (mounted && opened != true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No compatible app is installed.')));
+      }
+      return;
+    }
     final apiKey = await widget.settingsService.getApiKey();
+    if (!mounted) return;
     if (apiKey.isEmpty) {
+      _voiceService.setState(VoiceState.idle);
+      signal(Phase.error);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your NVIDIA API key in Settings first.')),
+        const SnackBar(
+            content:
+                Text('Please enter your provider API key in Settings first.')),
       );
       return;
     }
 
     // Barge-in: retire whatever turn was running, then interrupt its speech.
-    _turnId++;
+    final turn = ++_turnId;
     await _voiceService.stopPlayback();
 
     final baseUrl = await widget.settingsService.getBaseUrl();
-    final routingMode = await widget.settingsService.getRoutingMode();
+    final nvidia = await widget.settingsService.getProvider() == 'nvidia';
+    final routingMode =
+        nvidia ? await widget.settingsService.getRoutingMode() : 'manual';
     final fastModel = await widget.settingsService.getFastModel();
     final deepModel = await widget.settingsService.getDeepModel();
     final configuredModel = await widget.settingsService.getModel();
 
+    if (!mounted || turn != _turnId) return;
     final forcedDeep = _forceDeepNextMessage;
     if (_forceDeepNextMessage) {
       setState(() => _forceDeepNextMessage = false);
@@ -154,7 +213,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     if (routingMode == 'auto') {
       effectiveModel = selectModel(
         routingMode: 'auto',
-        forceDeep: forcedDeep,
+        forceDeep:
+            forcedDeep || (_fastRetryAt?.isAfter(DateTime.now()) ?? false),
         customFastModel: fastModel,
         customDeepModel: deepModel,
       );
@@ -167,11 +227,14 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     }
 
     final isDeepTier = (effectiveModel == deepModel) ||
-        (!effectiveModel.contains('bolt') && !effectiveModel.contains('laguna') && (effectiveModel.contains('550b') || forcedDeep));
+        (!effectiveModel.contains('bolt') &&
+            !effectiveModel.contains('laguna') &&
+            (effectiveModel.contains('550b') || forcedDeep));
     final primaryTier = isDeepTier ? 'deep' : 'fast';
     final alternateModel = (primaryTier == 'deep') ? fastModel : deepModel;
     final alternateTier = (primaryTier == 'deep') ? 'fast' : 'deep';
 
+    if (turn != _turnId || !mounted) return;
     final userMsg = ChatMessage(role: 'user', content: text);
     setState(() {
       _messages.add(userMsg);
@@ -179,15 +242,16 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       _streamBuffer = '';
       _activeModel = effectiveModel;
     });
-    _scrollToBottom();
+    _scrollToBottom(force: true);
 
     final temp = await widget.settingsService.getTemperature();
     final topP = await widget.settingsService.getTopP();
     final maxTokens = await widget.settingsService.getMaxTokens();
     final extraFields = await widget.settingsService.getExtraFields();
-    final systemPrompt = await widget.settingsService.getSystemPrompt();
+    final systemPrompt = await widget.settingsService.conversationPrompt(text);
     final maxTurns = await widget.settingsService.getMaxTurns();
 
+    if (turn != _turnId || !mounted) return;
     // Set up TTS streaming pipeline
     _ttsStreamController = StreamController<String>();
     if (!_speakerMuted) {
@@ -200,10 +264,15 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       required bool isRetryTier,
       required bool skipExtraFields,
     }) async {
-      final turn = _turnId;
-      final modelsRejectingExtra = await widget.settingsService.getModelsRejectingExtraFields();
-      final effectiveExtra = (skipExtraFields || modelsRejectingExtra.contains(modelToUse)) ? '' : extraFields;
-      final initialTimeout = (tierToUse == 'deep') ? kDeepTimeout : kFastTimeout;
+      final modelsRejectingExtra =
+          await widget.settingsService.getModelsRejectingExtraFields();
+      if (turn != _turnId || !mounted) return;
+      final effectiveExtra =
+          (skipExtraFields || modelsRejectingExtra.contains(modelToUse))
+              ? ''
+              : extraFields;
+      final initialTimeout =
+          (tierToUse == 'deep') ? kDeepTimeout : kFastTimeout;
 
       _activeApiService = NvidiaApiService();
       var currentAnswer = '';
@@ -220,16 +289,20 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         // A failure from a retired turn must not surface an error banner or
         // trigger a tier fallback inside whatever is running now.
         if (turn != _turnId) return;
+        if (isTimeout && tierToUse == 'fast' && routingMode == 'auto') {
+          _fastRetryAt = DateTime.now().add(const Duration(minutes: 2));
+        }
         cleanupTimer();
-        _streamSubscription?.cancel();
-        _streamSubscription = null;
+        _cancelSubscription();
         _activeApiService?.dispose();
         _activeApiService = null;
 
         final errStr = error.toString();
 
         // 1. If extra fields rejected (400 or 422) and not already skipped, mark & retry same model without extra
-        if (!firstTokenReceived && !skipExtraFields && effectiveExtra.isNotEmpty &&
+        if (!firstTokenReceived &&
+            !skipExtraFields &&
+            effectiveExtra.isNotEmpty &&
             (errStr.contains('400') || errStr.contains('422'))) {
           await widget.settingsService.markModelRejectsExtraFields(modelToUse);
           return executeStream(
@@ -254,15 +327,15 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             errStr.contains('Connection') ||
             errStr.contains('Network connection');
 
-        if (!firstTokenReceived && !isRetryTier && isEligibleError) {
+        if (routingMode != 'manual' &&
+            alternateModel != effectiveModel &&
+            !firstTokenReceived &&
+            !isRetryTier &&
+            isEligibleError) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Primary $tierToUse route failed. Retrying with $alternateTier route...'),
-                backgroundColor: HudTheme.bgRaised,
-                duration: const Duration(seconds: 3),
-              ),
-            );
+            // The transcript already shows the active route. Keep the
+            // microphone reachable while the alternate model starts.
+            debugPrint('[Amber] retrying $alternateTier route');
             setState(() {
               _activeModel = alternateModel;
             });
@@ -279,20 +352,24 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         if (_ttsStreamController != null && !_ttsStreamController!.isClosed) {
           _ttsStreamController!.close();
         }
+        signal(Phase.error);
         final cleanedErr = errStr.replaceFirst('Exception: ', '');
-        _finishTurn(currentAnswer.isNotEmpty ? currentAnswer : '⚠️ $cleanedErr', tier: tierToUse);
+        _finishTurn(currentAnswer.isNotEmpty ? currentAnswer : '⚠️ $cleanedErr',
+            tier: tierToUse);
       }
 
       initialTokenTimer = Timer(initialTimeout, () {
         if (!firstTokenReceived) {
           handleFailure(
-            Exception('Initial token response timed out after ${initialTimeout.inSeconds} seconds.'),
+            Exception(
+                'Initial token response timed out after ${initialTimeout.inSeconds} seconds.'),
             isTimeout: true,
           );
         }
       });
 
       try {
+        final requestTime = Stopwatch()..start();
         final stream = _activeApiService!.streamChat(
           apiKey: apiKey,
           messages: _messages,
@@ -312,6 +389,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             if (turn != _turnId) return;
 
             if (!firstTokenReceived) {
+              debugPrint(
+                  "[Amber] first NVIDIA event ${requestTime.elapsedMilliseconds}ms");
               firstTokenReceived = true;
               cleanupTimer();
             }
@@ -321,13 +400,17 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             }
 
             final delta = token.text;
-            if (delta.contains('<think>') || delta.contains('<thinking>') || delta.contains('<reasoning>')) {
+            if (delta.contains('<think>') ||
+                delta.contains('<thinking>') ||
+                delta.contains('<reasoning>')) {
               inReasoning = true;
             }
 
             if (!inReasoning) {
               currentAnswer += delta;
-              if (!_speakerMuted && _ttsStreamController != null && !_ttsStreamController!.isClosed) {
+              if (!_speakerMuted &&
+                  _ttsStreamController != null &&
+                  !_ttsStreamController!.isClosed) {
                 _ttsStreamController!.add(delta);
               }
               final cleanDisplay = stripReasoning(currentAnswer);
@@ -337,7 +420,9 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
               _scrollToBottom();
             }
 
-            if (delta.contains('</think>') || delta.contains('</thinking>') || delta.contains('</reasoning>')) {
+            if (delta.contains('</think>') ||
+                delta.contains('</thinking>') ||
+                delta.contains('</reasoning>')) {
               inReasoning = false;
             }
           },
@@ -350,7 +435,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             // what was actually delivered. Completing again would append a
             // duplicate and relabel a cut-off answer as finished.
             if (turn != _turnId) return;
-            if (_ttsStreamController != null && !_ttsStreamController!.isClosed) {
+            if (_ttsStreamController != null &&
+                !_ttsStreamController!.isClosed) {
               _ttsStreamController!.close();
             }
             _finishTurn(currentAnswer, tier: tierToUse);
@@ -370,14 +456,25 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     );
   }
 
+  void _cancelSubscription() {
+    // Closing the HTTP client while send() is pending can complete the
+    // async generator's cancellation future with a network exception.
+    final old = _streamSubscription;
+    _streamSubscription = null;
+    if (old != null) {
+      unawaited(old.cancel().catchError((Object error) {
+        debugPrint('[Amber] retired request closed: ${error.runtimeType}');
+      }));
+    }
+  }
+
   void _stopStreaming() {
     // Retire the turn first. Anything still in flight — a streamed token, a
     // synthesis response already on the wire — checks this id before it is
     // allowed to touch the transcript or the speakers, so a late arrival
     // cannot resurrect a turn the operator has already killed.
     _turnId++;
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
+    _cancelSubscription();
     _activeApiService?.dispose();
     _activeApiService = null;
     if (_ttsStreamController != null && !_ttsStreamController!.isClosed) {
@@ -385,16 +482,17 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     }
     _voiceService.stopPlayback();
     if (_streamBuffer.isNotEmpty) {
-      final isDeep = _activeModel.contains('550b') || _activeModel.contains('deep');
-      _finishTurn(_streamBuffer, tier: isDeep ? 'deep' : 'fast', interrupted: true);
+      final isDeep =
+          _activeModel.contains('550b') || _activeModel.contains('deep');
+      _finishTurn(_streamBuffer,
+          tier: isDeep ? 'deep' : 'fast', interrupted: true);
     } else {
       setState(() => _isStreaming = false);
     }
   }
 
   void _finishTurn(String text, {String? tier, bool interrupted = false}) {
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
+    _cancelSubscription();
     _activeApiService?.dispose();
     _activeApiService = null;
 
@@ -436,10 +534,11 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
 
   Future<void> _handlePointerDown(PointerDownEvent event) async {
     // If speaking or streaming, tapping the mic acts as barge-in
-    if (_voiceService.state == VoiceState.speaking || _isStreaming) {
+    if (_isHoldingMic) return;
+    if (_voiceService.state != VoiceState.idle || _isStreaming) {
       HapticFeedback.mediumImpact();
       _stopStreaming();
-      return;
+      signal(Phase.interrupted);
     }
 
     _dragStartPos = event.position;
@@ -450,7 +549,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     });
     HapticFeedback.mediumImpact();
 
-    await _voiceService.startListening(
+    final started = await _voiceService.startListening(
       onPartial: (transcript) {
         if (mounted) {
           setState(() {
@@ -459,6 +558,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         }
       },
     );
+    if (!started && mounted && _isHoldingMic) {
+      _isHoldingMic = false;
+      signal(Phase.error);
+    }
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
@@ -520,11 +623,42 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   }
 
   @override
+  void didChangeMetrics() {
+    if (!mounted || _voiceMode || !_scrollCtl.hasClients) return;
+    if (_scrollCtl.position.extentAfter < 80) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollCtl.hasClients) {
+          _scrollCtl.jumpTo(_scrollCtl.position.maxScrollExtent);
+        }
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && _isHoldingMic) {
+      unawaited(_voiceService.cancelListening());
+      setState(() {
+        _isHoldingMic = false;
+        _isSlidingToCancel = false;
+        _partialSpeechText = '';
+      });
+    }
+  }
+
+  @override
   void dispose() {
-    _streamSubscription?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelSubscription();
     _activeApiService?.dispose();
     _ttsStreamController?.close();
-    _pulseController.dispose();
+    _turnId++;
+    _voiceService.onNotice = null;
+    timer?.cancel();
+    _clock.dispose();
+    _boot.dispose();
+    _suit.dispose();
+    if (widget.voiceService == null) _voiceService.dispose();
     _reveal.dispose();
     _inputCtl.dispose();
     _scrollCtl.dispose();
@@ -537,13 +671,20 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       valueListenable: _voiceService.stateNotifier,
       builder: (context, voiceState, _) {
         return Scaffold(
-          appBar: _buildAppBar(),
+          appBar: _boot.isCompleted
+              ? _buildAppBar()
+              : AppBar(backgroundColor: Colors.black),
           body: Column(
             children: [
               // Conversation region. The core lives in here rather than above
               // the whole screen, so it can travel without ever colliding with
               // the controls below.
               Expanded(child: _buildConversationArea()),
+              if (_needsSetup && _boot.isCompleted)
+                TextButton.icon(
+                    onPressed: _settings,
+                    icon: const Icon(Icons.key),
+                    label: const Text('Connect provider and Fish Audio')),
 
               // Bottom control area (voice-first or keyboard)
               _voiceMode
@@ -560,60 +701,67 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     // The core already says what state J.A.R.V.I.S. is in; a status dot beside
     // the title only repeats it less well.
     return AppBar(
-      title: const Text('J.A.R.V.I.S.'),
-      actions: [
-        IconButton(
+      centerTitle: true,
+      leading: IconButton(
           icon: Icon(
-            _speakerMuted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-            color: _speakerMuted ? HudTheme.textMuted : HudTheme.textSecondary,
-          ),
-          tooltip: _speakerMuted ? 'Unmute' : 'Mute',
+              _speakerMuted
+                  ? Icons.volume_off_outlined
+                  : Icons.volume_up_outlined,
+              size: 20,
+              color: HudTheme.textSecondary),
+          tooltip: _speakerMuted ? "Unmute" : "Mute",
           onPressed: () {
             setState(() => _speakerMuted = !_speakerMuted);
             if (_speakerMuted) _voiceService.stopPlayback();
+          }),
+      backgroundColor: Colors.black,
+      title: TextButton(
+          onPressed: () {
+            _reveal.value = 0;
+            _suit.value = 0;
+            setState(() => _voiceMode = true);
+            _clock.value = 0;
+            _clock.repeat();
+            _boot.forward(from: 0);
           },
-        ),
+          child: const Text('JARVIS',
+              style: TextStyle(
+                  color: amber,
+                  letterSpacing: 5,
+                  fontStyle: FontStyle.italic))),
+      actions: [
         IconButton(
           icon: const Icon(Icons.refresh, color: HudTheme.textSecondary),
           tooltip: 'New conversation',
           onPressed: _startNewChat,
         ),
         IconButton(
-          icon: const Icon(Icons.settings_outlined, color: HudTheme.textSecondary),
+          icon: const Icon(Icons.settings_outlined,
+              color: HudTheme.textSecondary),
           tooltip: 'Settings',
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SettingsScreen(settingsService: widget.settingsService),
-            ),
-          ),
+          onPressed: _settings,
         ),
       ],
     );
   }
 
   /// Map the app's flags onto the desktop core's state machine.
-  CoreState get _coreState {
-    final voiceState = _voiceService.state;
-    if (_isHoldingMic || voiceState == VoiceState.listening) {
-      return CoreState.listening;
+  Phase get _coreState {
+    if (!_boot.isCompleted) return Phase.booting;
+    if (_isHoldingMic) return Phase.listening;
+    if (flash != null) return flash!;
+    if (_voiceService.state == VoiceState.speaking) return Phase.speaking;
+    if (_isStreaming || _voiceService.state == VoiceState.thinking) {
+      return Phase.thinking;
     }
-    if (_isStreaming || voiceState == VoiceState.thinking) {
-      return CoreState.thinking;
-    }
-    if (voiceState == VoiceState.speaking) return CoreState.speaking;
-    return CoreState.idle;
+    return Phase.idle;
   }
 
-  /// Size of the core when it owns the screen, and when it is parked.
-  static const double _coreLarge = 200;
   static const double _coreSmall = 68;
 
   /// The conversation, with the core travelling across it.
   ///
-  /// The core is built exactly once and merely repositioned. Rendering it in
-  /// two places and swapping visibility would discard the shader's state on
-  /// every transition — the plasma would jump rather than carry on churning —
-  /// and would briefly run two copies of a per-pixel shader at once.
+  /// Keep the animation clock running continuously while docking.
   Widget _buildConversationArea() {
     return LayoutBuilder(
       builder: (context, box) {
@@ -621,13 +769,13 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           animation: _reveal,
           builder: (context, _) {
             final t = Curves.easeInOutCubic.transform(_reveal.value);
-            final size = _coreLarge + (_coreSmall - _coreLarge) * t;
+            final large = math.min(box.maxWidth * 1.08, box.maxHeight);
+            final size = large + (_coreSmall - large) * t;
 
-            // Centred and commanding at rest; parked bottom-left once the
-            // operator has asked to see what was said.
+            // Park above the keyboard. Allow a horizontal drag along the dock.
             final restLeft = (box.maxWidth - size) / 2;
-            final restTop = (box.maxHeight - size) / 2 - 36;
-            const parkedLeft = 12.0;
+            final restTop = (box.maxHeight - size) / 2;
+            final parkedLeft = (box.maxWidth - size) * _dockX;
             final parkedTop = box.maxHeight - size - 8;
 
             return Stack(
@@ -636,6 +784,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                 // never forced on the operator: a voice conversation stays a
                 // voice conversation until they ask to read it.
                 Positioned.fill(
+                  bottom: math.min(box.maxHeight, _coreSmall + 8),
                   child: IgnorePointer(
                     ignoring: t < 0.5,
                     child: Opacity(
@@ -648,8 +797,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                 left: 14,
                                 right: 14,
                                 top: 12,
-                                // Keep the last message clear of the core.
-                                bottom: _coreSmall + 16,
+                                bottom: 8,
                               ),
                               itemCount:
                                   _messages.length + (_isStreaming ? 1 : 0),
@@ -664,42 +812,36 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                   ),
                 ),
 
-                // Greeting and the hint that the transcript is down there.
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: restTop + _coreLarge + 10,
-                  child: Opacity(
-                    opacity: (1 - t * 2).clamp(0.0, 1.0),
-                    child: IgnorePointer(
-                      child: Column(
-                        children: [
-                          const Text(
-                            'At your service, Sir.',
-                            style: TextStyle(
-                                color: HudTheme.textSecondary, fontSize: 13),
-                          ),
-                          const SizedBox(height: 18),
-                          if (_messages.isNotEmpty)
-                            Column(
-                              children: [
-                                Icon(Icons.keyboard_arrow_down,
-                                    size: 18,
-                                    color: HudTheme.textMuted
-                                        .withValues(alpha: 0.7)),
-                                const Text(
-                                  'Pull down for the transcript',
-                                  style: TextStyle(
-                                      color: HudTheme.textMuted, fontSize: 11),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-
+                if (_isHoldingMic && _partialSpeechText.isNotEmpty)
+                  Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 12,
+                      child: IgnorePointer(
+                          child: Container(
+                              constraints: BoxConstraints(
+                                  maxHeight: math.min(148, box.maxHeight * .4)),
+                              padding: const EdgeInsets.all(12),
+                              color: Colors.black87,
+                              child: SingleChildScrollView(
+                                  reverse: true,
+                                  child: Text(_partialSpeechText,
+                                      style: const TextStyle(
+                                          color: amber,
+                                          fontSize: 18,
+                                          height: 1.35),
+                                      textAlign: TextAlign.center))))),
+                if (t < .1 && _voiceService.state == VoiceState.speaking)
+                  Positioned(
+                      left: 20,
+                      right: 20,
+                      top: 12,
+                      child: ValueListenableBuilder<String>(
+                          valueListenable: _voiceService.caption,
+                          builder: (_, v, child) => Text(v,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  color: amber, fontSize: 15)))),
                 Positioned(
                   left: restLeft + (parkedLeft - restLeft) * t,
                   top: restTop + (parkedTop - restTop) * t,
@@ -709,32 +851,57 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                   // one thing on screen that must stay hit-testable.
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onVerticalDragUpdate: (d) {
-                      if (_messages.isEmpty && _streamBuffer.isEmpty) return;
-                      final span = box.maxHeight * 0.45;
-                      _reveal.value =
-                          (_reveal.value + d.delta.dy / span).clamp(0.0, 1.0);
+                    onScaleStart: (_) => baseZoom = zoom,
+                    onScaleUpdate: (d) {
+                      if (_suit.value > 0) {
+                        setState(() {
+                          yaw += d.focalPointDelta.dx * .015;
+                          zoom = (baseZoom * d.scale).clamp(.65, 2.2);
+                        });
+                      } else if (_boot.isCompleted) {
+                        if (_reveal.value > .75 &&
+                            d.focalPointDelta.dx.abs() >
+                                d.focalPointDelta.dy.abs()) {
+                          setState(() => _dockX = (_dockX +
+                                  d.focalPointDelta.dx /
+                                      math.max(1, box.maxWidth - _coreSmall))
+                              .clamp(0.0, 1.0));
+                          return;
+                        }
+                        _reveal.value = (_reveal.value +
+                                d.focalPointDelta.dy / (box.maxHeight * .45))
+                            .clamp(0, 1);
+                      }
                     },
-                    onVerticalDragEnd: (d) {
-                      // Settle whichever way the gesture was already going;
-                      // a flick should not need to cross the halfway mark.
-                      final v = d.primaryVelocity ?? 0;
-                      final open = v.abs() > 250 ? v > 0 : _reveal.value > 0.5;
-                      _settleReveal(open);
+                    onScaleEnd: (d) {
+                      if (_suit.value == 0) {
+                        final dy = d.velocity.pixelsPerSecond.dy;
+                        _settleReveal(
+                            dy.abs() > 450 ? dy > 0 : _reveal.value > .5);
+                      }
                     },
                     onTap: () {
-                      if (_reveal.value > 0.5) _settleReveal(false);
+                      if (!_boot.isCompleted) {
+                        _boot.value = 1;
+                      } else if (_suit.value > 0) {
+                        _suit.reverse();
+                      } else {
+                        _settleReveal(t < .5);
+                      }
                     },
-                    child: JarvisCoreShader(
-                      // Stable identity across the move, so the widget is
-                      // carried rather than rebuilt.
-                      key: const ValueKey('jarvis-core'),
-                      size: size,
-                      state: _coreState,
-                      audioEnergy: _voiceService.state == VoiceState.speaking
-                          ? 0.6
-                          : 0.0,
-                    ),
+                    child: Stack(fit: StackFit.expand, children: [
+                      RepaintBoundary(
+                          child: CustomPaint(
+                              painter: Amber(_clock, _suit, _coreState,
+                                  _voiceService.energy))),
+                      RepaintBoundary(
+                          child: CustomPaint(
+                              isComplex: true,
+                              painter: ArmorLayer(_suit, yaw, zoom))),
+                      RepaintBoundary(
+                          child: CustomPaint(
+                              painter: ScanLayer(_clock, _suit, zoom))),
+                    ]),
                   ),
                 ),
               ],
@@ -747,6 +914,11 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
 
   /// Animate the transcript open or closed.
   void _settleReveal(bool open) {
+    if (!open && !_voiceMode) {
+      FocusScope.of(context).unfocus();
+      setState(() => _voiceMode = true);
+    }
+    if (open && _reveal.value < .5) _scrollToBottom(force: true);
     _reveal.animateTo(
       open ? 1.0 : 0.0,
       duration: const Duration(milliseconds: 340),
@@ -795,14 +967,18 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                       : HudTheme.cyan.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(
-                    color: msg.modelTier == 'deep' ? HudTheme.orange : HudTheme.cyan,
+                    color: msg.modelTier == 'deep'
+                        ? HudTheme.orange
+                        : HudTheme.cyan,
                     width: 0.6,
                   ),
                 ),
                 child: Text(
                   msg.modelTier == 'deep' ? '🧠 DEEP' : '⚡ FAST',
                   style: TextStyle(
-                    color: msg.modelTier == 'deep' ? HudTheme.orange : HudTheme.cyan,
+                    color: msg.modelTier == 'deep'
+                        ? HudTheme.orange
+                        : HudTheme.cyan,
                     fontSize: 9,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 0.8,
@@ -810,8 +986,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                 ),
               ),
             ],
-            SelectableText(
-              msg.content,
+            SelectableText.rich(
+              _formatted(msg.content),
               style: const TextStyle(
                 color: HudTheme.textPrimary,
                 fontSize: 14,
@@ -886,14 +1062,16 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                       SizedBox(
                         width: 12,
                         height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 1.5, color: HudTheme.cyan),
+                        child: CircularProgressIndicator(
+                            strokeWidth: 1.5, color: HudTheme.cyan),
                       ),
                       SizedBox(width: 8),
-                      Text('Thinking...', style: TextStyle(color: HudTheme.cyan, fontSize: 13)),
+                      Text('Thinking...',
+                          style: TextStyle(color: HudTheme.cyan, fontSize: 13)),
                     ],
                   )
-                : SelectableText(
-                    buffer,
+                : SelectableText.rich(
+                    _formatted(buffer),
                     style: const TextStyle(
                       color: HudTheme.textPrimary,
                       fontSize: 14,
@@ -917,12 +1095,11 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         statusText = 'RELEASE TO CANCEL';
         statusColor = HudTheme.danger;
       } else {
-        statusText = _partialSpeechText.isNotEmpty
-            ? '"$_partialSpeechText"'
-            : 'LISTENING... (Slide up to cancel)';
+        statusText = 'LISTENING · SLIDE UP TO CANCEL';
         statusColor = HudTheme.cyan;
       }
-    } else if (_isStreaming || voiceState == VoiceState.thinking) {
+    } else if (voiceState != VoiceState.speaking &&
+        (_isStreaming || voiceState == VoiceState.thinking)) {
       statusText = 'THINKING...';
       statusColor = HudTheme.orange;
     } else if (voiceState == VoiceState.speaking) {
@@ -930,136 +1107,116 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       statusColor = HudTheme.cyan;
     }
 
-    final isBusy = _isStreaming || voiceState == VoiceState.speaking;
+    final isBusy =
+        _isStreaming || voiceState != VoiceState.idle && !_isHoldingMic;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-      decoration: const BoxDecoration(
-        color: HudTheme.bg1,
-        border: Border(
-          top: BorderSide(color: HudTheme.borderSubtle, width: 0.8),
-        ),
-      ),
-      child: SafeArea(
+    final items = <Widget>[
+      IconButton(
+          tooltip: 'Type instead',
+          onPressed: () {
+            _suit.reverse();
+            setState(() => _voiceMode = false);
+            _settleReveal(true);
+          },
+          icon: const Icon(Icons.keyboard_outlined)),
+      IconButton(
+          tooltip: 'Deep reasoning',
+          onPressed: () =>
+              setState(() => _forceDeepNextMessage = !_forceDeepNextMessage),
+          icon: Icon(Icons.psychology_outlined,
+              color: _forceDeepNextMessage ? Colors.white : amber)),
+      Listener(
+          onPointerDown: _handlePointerDown,
+          onPointerMove: _handlePointerMove,
+          onPointerUp: _handlePointerUp,
+          onPointerCancel: _handlePointerCancel,
+          behavior: HitTestBehavior.opaque,
+          child: Center(
+              child: Icon(isBusy ? Icons.stop : Icons.mic_none, size: 30))),
+      IconButton(
+          tooltip: 'Transcript',
+          onPressed: () {
+            _suit.reverse();
+            _settleReveal(_reveal.value < .5);
+          },
+          icon: const Icon(Icons.forum_outlined)),
+      IconButton(
+          tooltip: 'Suit',
+          onPressed: () {
+            _settleReveal(false);
+            if (_suit.value > 0) {
+              _suit.reverse();
+            } else {
+              _suit.forward();
+            }
+          },
+          icon: const Icon(Icons.shield_outlined)),
+    ];
+    return SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: Text(
-                statusText,
-                key: ValueKey(statusText),
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: statusColor, fontSize: 12),
-              ),
-            ),
-            const SizedBox(height: 18),
+        child: SizedBox(
+            height: 110,
+            child: LayoutBuilder(builder: (context, box) {
+              final h = MediaQuery.sizeOf(context).height -
+                  MediaQuery.paddingOf(context).vertical -
+                  kToolbarHeight -
+                  110;
+              return AnimatedBuilder(
+                  animation: _boot,
+                  builder: (context, _) {
+                    final b = _boot.value * 8.78;
+                    Widget slot(int i) {
+                      final u = b - 5.94 - i * .56;
+                      final fly = ease((u - .24) / .32);
+                      return Positioned(
+                          left: box.maxWidth * (.5 + (i - 2) * .2 * fly) - 24,
+                          top: -h / 2 + (h / 2 + 42) * fly - 24,
+                          child: Transform.scale(
+                              scale: ease(u / .16) * (3.25 - 2.25 * fly),
+                              child: Container(
+                                  width: 48,
+                                  height: 48,
+                                  decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: Colors.black87,
+                                      border: Border.all(
+                                          color: amber.withValues(
+                                              alpha: i == 2 ? 1 : .55))),
+                                  child: IconTheme(
+                                      data: const IconThemeData(
+                                          color: amber, size: 23),
+                                      child: items[i]))));
+                    }
 
-            // Centre belongs to the hold control alone. The two mode toggles
-            // sit small and quiet at the edges; a single stop lives on the
-            // right, and only while there is something to stop.
-            Row(
-              children: [
-                _edgeButton(
-                  icon: Icons.keyboard_outlined,
-                  tooltip: 'Type instead',
-                  active: false,
-                  onPressed: () {
-                // Choosing to type is an explicit request to read along.
-                setState(() => _voiceMode = false);
-                _settleReveal(true);
-              },
-                ),
-                const SizedBox(width: 4),
-                _edgeButton(
-                  icon: Icons.psychology_outlined,
-                  tooltip: _forceDeepNextMessage
-                      ? 'Deep reasoning on for the next turn'
-                      : 'Use deep reasoning for the next turn',
-                  active: _forceDeepNextMessage,
-                  onPressed: () => setState(
-                    () => _forceDeepNextMessage = !_forceDeepNextMessage,
-                  ),
-                ),
-                Expanded(child: Center(child: _buildHoldControl(isBusy))),
-                SizedBox(
-                  width: 72,
-                  child: isBusy
-                      ? Align(
-                          alignment: Alignment.centerRight,
-                          child: _edgeButton(
-                            icon: Icons.stop_outlined,
-                            tooltip: 'Stop',
-                            active: true,
-                            onPressed: _stopStreaming,
-                          ),
-                        )
-                      : null,
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Small, quiet control for the edges of the hold row.
-  Widget _edgeButton({
-    required IconData icon,
-    required String tooltip,
-    required bool active,
-    required VoidCallback onPressed,
-  }) {
-    return IconButton(
-      visualDensity: VisualDensity.compact,
-      iconSize: 19,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-      padding: EdgeInsets.zero,
-      icon: Icon(icon, color: active ? HudTheme.cyan : HudTheme.textMuted),
-      tooltip: tooltip,
-      onPressed: onPressed,
-    );
-  }
-
-  /// Hold-to-talk. A fingerprint rather than a microphone: it reads as a
-  /// place to rest your thumb, which is what it is.
-  Widget _buildHoldControl(bool isBusy) {
-    final cancelling = _isSlidingToCancel;
-    final holding = _isHoldingMic;
-
-    final ring = cancelling
-        ? HudTheme.danger
-        : (holding ? HudTheme.cyan : HudTheme.borderActive);
-
-    return Listener(
-      onPointerDown: _handlePointerDown,
-      onPointerMove: _handlePointerMove,
-      onPointerUp: _handlePointerUp,
-      onPointerCancel: _handlePointerCancel,
-      child: ScaleTransition(
-        scale: holding ? _pulseAnimation : const AlwaysStoppedAnimation(1.0),
-        child: Container(
-          width: 72,
-          height: 72,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: cancelling
-                ? HudTheme.danger.withValues(alpha: 0.12)
-                : (holding ? HudTheme.cyanDim : Colors.transparent),
-            border: Border.all(color: ring, width: 1.2),
-          ),
-          child: Icon(
-            Icons.fingerprint,
-            size: 34,
-            color: cancelling ? HudTheme.danger : (holding ? HudTheme.cyan : HudTheme.textSecondary),
-          ),
-        ),
-      ),
-    );
+                    return IgnorePointer(
+                        ignoring: !_boot.isCompleted,
+                        child: Stack(clipBehavior: Clip.none, children: [
+                          Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: Opacity(
+                                  opacity: ease((b - 5.60) / .42),
+                                  child: const CustomPaint(
+                                      size: Size(double.infinity, 100),
+                                      painter: Rail()))),
+                          for (int i = 0; i < 5; i++) slot(i),
+                          if (_boot.isCompleted)
+                            Positioned(
+                                left: 8,
+                                right: 8,
+                                bottom: 10,
+                                child: Text(statusText,
+                                    textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 10,
+                                        letterSpacing: 2,
+                                        color: statusColor))),
+                        ]));
+                  });
+            })));
   }
 
   // ── Keyboard Input Bar (Text Mode) ─────────────────────────
@@ -1081,17 +1238,24 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             IconButton(
               icon: const Icon(Icons.mic, color: HudTheme.cyan, size: 22),
               tooltip: 'Switch to voice mode',
-              onPressed: () => setState(() => _voiceMode = true),
+              onPressed: () {
+                setState(() => _voiceMode = true);
+                _settleReveal(false);
+              },
             ),
 
             // Force Deep toggle button
             IconButton(
               icon: Icon(
                 Icons.psychology,
-                color: _forceDeepNextMessage ? HudTheme.orange : HudTheme.textMuted,
+                color: _forceDeepNextMessage
+                    ? HudTheme.orange
+                    : HudTheme.textMuted,
                 size: 22,
               ),
-              tooltip: _forceDeepNextMessage ? 'Deep route forced' : 'Force Deep route for next turn',
+              tooltip: _forceDeepNextMessage
+                  ? 'Deep route forced'
+                  : 'Force Deep route for next turn',
               onPressed: () {
                 setState(() => _forceDeepNextMessage = !_forceDeepNextMessage);
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -1112,17 +1276,19 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                 controller: _inputCtl,
                 textInputAction: TextInputAction.send,
                 onSubmitted: (_) => _sendMessage(),
-                style: const TextStyle(color: HudTheme.textPrimary, fontSize: 14),
+                style:
+                    const TextStyle(color: HudTheme.textPrimary, fontSize: 14),
                 decoration: const InputDecoration(
                   hintText: 'Ask J.A.R.V.I.S....',
-                  contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 ),
               ),
             ),
             const SizedBox(width: 8),
 
             // Send / Stop button
-            if (_isStreaming)
+            if (_isStreaming || _voiceService.state != VoiceState.idle)
               IconButton(
                 style: IconButton.styleFrom(
                   backgroundColor: HudTheme.orangeDim,
@@ -1138,7 +1304,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                   backgroundColor: HudTheme.cyanDim,
                   side: const BorderSide(color: HudTheme.cyan, width: 1),
                 ),
-                icon: const Icon(Icons.arrow_upward, color: HudTheme.cyan, size: 20),
+                icon: const Icon(Icons.arrow_upward,
+                    color: HudTheme.cyan, size: 20),
                 onPressed: _sendMessage,
                 tooltip: 'Send message',
               ),
@@ -1147,4 +1314,23 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       ),
     );
   }
+}
+
+TextSpan _formatted(String value) {
+  final spans = <InlineSpan>[];
+  value.splitMapJoin(RegExp(r'\*\*(.+?)\*\*|\*([^*]+)\*|`([^`]+)`|__(.+?)__'),
+      onMatch: (m) {
+    spans.add(TextSpan(
+        text: m[1] ?? m[2] ?? m[3] ?? m[4],
+        style: m[2] != null
+            ? const TextStyle(fontStyle: FontStyle.italic)
+            : m[3] != null
+                ? const TextStyle(fontFamily: 'monospace', color: amber)
+                : const TextStyle(fontWeight: FontWeight.bold)));
+    return '';
+  }, onNonMatch: (v) {
+    spans.add(TextSpan(text: v));
+    return '';
+  });
+  return TextSpan(children: spans);
 }

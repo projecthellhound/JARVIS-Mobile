@@ -18,6 +18,7 @@ import 'fish_audio_stream_service.dart';
 /// s16le — are exactly what Fish Audio's live socket returns, so the bytes go
 /// in untouched.
 class PcmPlayer {
+  double gain = 1;
   SoLoud? _engine;
   AudioSource? _stream;
   SoundHandle? _handle;
@@ -43,7 +44,7 @@ class PcmPlayer {
         await engine.init(
           sampleRate: kFishPcmSampleRate,
           channels: Channels.mono,
-          bufferSize: 1024,
+          bufferSize: 512,
         );
       }
       // Wave only: the core needs loudness, not a spectrum, and computing FFT
@@ -63,13 +64,13 @@ class PcmPlayer {
   }
 
   /// Opens a stream for one spoken turn.
-  Future<bool> beginTurn() async {
+  Future<bool> beginTurn({int rate = kFishPcmSampleRate}) async {
     if (!await ensureInitialised()) return false;
     await stop();
     _ended = false;
     try {
       _stream = _engine!.setBufferStream(
-        sampleRate: kFishPcmSampleRate,
+        sampleRate: rate,
         channels: Channels.mono,
         format: BufferType.s16le,
         // Hold a modest ceiling: a single reply is seconds of speech, and an
@@ -78,7 +79,7 @@ class PcmPlayer {
         bufferingType: BufferingType.released,
         // Start speaking as soon as there is anything worth hearing rather
         // than waiting for a comfortable cushion.
-        bufferingTimeNeeds: 0.15,
+        bufferingTimeNeeds: 0.075,
       );
       return true;
     } catch (e) {
@@ -95,7 +96,7 @@ class PcmPlayer {
     if (engine == null || stream == null || _ended || pcm.isEmpty) return;
 
     try {
-      engine.addAudioDataStream(stream, pcm);
+      engine.addAudioDataStream(stream, boosted(pcm, gain));
       // play() is synchronous: it returns a handle, not a future.
       _handle ??= engine.play(stream);
     } catch (e) {
@@ -155,7 +156,6 @@ class PcmPlayer {
         await engine.disposeSource(stream);
       } catch (_) {}
     }
-    amplitude.value = 0;
   }
 
   /// The engine pushes visualization packets as it mixes, so loudness is read
@@ -184,7 +184,8 @@ class PcmPlayer {
         final scaled = (math.sqrt(sum / n) * 3.2).clamp(0.0, 1.0);
         // Ease towards it: raw RMS per packet is jittery enough to make the
         // core strobe rather than breathe.
-        _smoothed = _smoothed * 0.6 + scaled * 0.4;
+        final weight = scaled > _smoothed ? .85 : .56;
+        _smoothed += (scaled - _smoothed) * weight;
         amplitude.value = _smoothed;
       },
       onError: (Object _) {
@@ -204,4 +205,50 @@ class PcmPlayer {
     stop();
     amplitude.dispose();
   }
+}
+
+/// Soft knee keeps amplified peaks within the signed PCM16 range.
+Uint8List boosted(Uint8List input, double gain) {
+  if (gain == 1) return input;
+  final result = Uint8List.fromList(input);
+  final data = ByteData.sublistView(result);
+  for (int i = 0; i + 1 < data.lengthInBytes; i += 2) {
+    final v = data.getInt16(i, Endian.little) * gain.clamp(0, 2);
+    final over = v.abs() - 26000;
+    final out = gain > 1 && over > 0
+        ? v.sign * (26000 + 6767 * over / (6767 + over))
+        : v;
+    data.setInt16(i, out.round().clamp(-32768, 32767), Endian.little);
+  }
+  return result;
+}
+
+/// Android TTS normally emits a RIFF/WAVE file. Reject non-mono or non-PCM
+/// files so a codec header can never reach the speaker as samples.
+(int, Uint8List)? monoWave(Uint8List bytes) {
+  final d = ByteData.sublistView(bytes);
+  if (bytes.length < 44 ||
+      d.getUint32(0) != 0x52494646 ||
+      d.getUint32(8) != 0x57415645) {
+    return null;
+  }
+  int rate = 0;
+  for (int i = 12; i + 8 <= bytes.length;) {
+    final type = d.getUint32(i), n = d.getUint32(i + 4, Endian.little);
+    i += 8;
+    if (i + n > bytes.length) return null;
+    if (type == 0x666d7420 && n >= 16) {
+      if (d.getUint16(i, Endian.little) != 1 ||
+          d.getUint16(i + 2, Endian.little) != 1 ||
+          d.getUint16(i + 14, Endian.little) != 16) {
+        return null;
+      }
+      rate = d.getUint32(i + 4, Endian.little);
+    }
+    if (type == 0x64617461 && rate > 0 && n > 0 && n.isEven) {
+      return (rate, Uint8List.sublistView(bytes, i, i + n));
+    }
+    i += n + n % 2;
+  }
+  return null;
 }

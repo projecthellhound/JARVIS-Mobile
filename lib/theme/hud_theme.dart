@@ -4,16 +4,16 @@ import 'package:flutter/material.dart';
 /// Colors extracted from frontend/app.html CSS variables.
 class HudTheme {
   // Near-black backgrounds
-  static const Color bg0 = Color(0xFF000005); // --bg-0
+  static const Color bg0 = Color(0xFF000000); // --bg-0
   static const Color bg1 = Color(0xFF050607); // --bg-1
   static const Color bg2 = Color(0xFF08090A); // --bg-2
   static const Color bgRaised = Color(0xFF0B0C0E); // --bg-raised
   static const Color bgSubtle = Color(0xFF0E1012); // --bg-subtle
 
-  // Cyan accents
-  static const Color cyan = Color(0xFF00F0FF); // Tactical Cyan
-  static const Color cyanDim = Color(0x2600F0FF); // rgba(0, 240, 255, 0.15)
-  static const Color cyanGlow = Color(0x5900F0FF); // rgba(0, 240, 255, 0.35)
+  // Legacy accent aliases
+  static const Color cyan = Color(0xFFFF9D2E); // Amber
+  static const Color cyanDim = Color(0x26FF9D2E); // rgba(0, 240, 255, 0.15)
+  static const Color cyanGlow = Color(0x59FF9D2E); // rgba(0, 240, 255, 0.35)
 
   // Orange accents
   static const Color orange = Color(0xFFFF9D2E); // --accent
@@ -32,7 +32,7 @@ class HudTheme {
 
   // Borders
   static const Color borderSubtle = Color(0x14FFFFFF); // rgba(255, 255, 255, 0.08)
-  static const Color borderActive = Color(0x4D00F0FF); // rgba(0, 240, 255, 0.30)
+  static const Color borderActive = Color(0x4DFF9D2E); // rgba(0, 240, 255, 0.30)
   static const Color borderOrange = Color(0x4DFF9D2E); // rgba(255, 157, 46, 0.30)
 
   static ThemeData get themeData {

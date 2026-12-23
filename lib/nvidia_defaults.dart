@@ -127,7 +127,7 @@ ChatProvider providerById(String id) {
 
 // ── Dynamic Model Router Constants ───────────────────────────
 /// Fast reflex model ID for conversational talk and voice.
-const String kDefaultFastModel = 'nvidia/nemotron-3.5-bolt-e4b';
+const String kDefaultFastModel = 'nvidia/nemotron-3.5-lightning-30b-a3b';
 
 /// Secondary high-throughput candidate.
 const String kDefaultLagunaModel = 'poolside/laguna-xs-2.1';
@@ -242,7 +242,9 @@ String stripReasoning(String text) {
 /// Matches .!? followed by whitespace+uppercase/alphanumeric, newline, or end-of-string.
 /// Protected against single-letter acronyms ((?<!\b[A-Z])) and decimals ((?<!\d)).
 final RegExp sentenceEndPattern = RegExp(
-  r'(?:(?<!\b[A-Z])(?<!\d)[.!?]+(?=\s+[A-Z0-9"' "'" r'\u201c\u2018]|\n|$|\s*$))',
+  r'(?:(?<!\b[A-Z])(?<!\d)[.!?]+(?=\s+[A-Z0-9"'
+  "'"
+  r'\u201c\u2018]|\n|$|\s*$))',
 );
 
 /// Detect the position of the first complete sentence boundary in [buffer]
@@ -350,7 +352,7 @@ final RegExp _rawUrlRegex = RegExp(r'https?://\S+|www\.\S+');
 final RegExp _codeFenceRegex = RegExp(r'```[\s\S]*?```');
 final RegExp _inlineCodeRegex = RegExp(r'`([^`]+)`');
 final RegExp _stageDirectionsRegex = RegExp(
-  r'\*[^*]+\*|\([^)]*(?:chuckle|grin|laugh|smirk|sigh|snicker|wink|shrug|cough|cracks|leans)[^)]*\)',
+  r'(?<!\*)\*(?:chuckles?|grins?|laughs?|smirks?|sighs?|snickers?|winks?|shrugs?|coughs?)(?: dryly| softly| quietly)?\*(?!\*)|\([^)]*(?:chuckle|grin|laugh|smirk|sigh|snicker|wink|shrug|cough|cracks|leans)[^)]*\)',
   caseSensitive: false,
 );
 final RegExp _emojiRegex = RegExp(
@@ -374,13 +376,19 @@ String sanitizeTextForSpeech(String text) {
   clean = clean.replaceAllMapped(_inlineCodeRegex, (m) => m.group(1) ?? '');
   // Acronym normalization for J.A.R.V.I.S.
   // 1. Acronym with trailing dot before punctuation: J.A.R.V.I.S., -> Jarvis,
-  clean = clean.replaceAll(RegExp(r'\bJ\.?A\.?R\.?V\.?I\.?S\.(?=[,;:—–])', caseSensitive: false), 'Jarvis');
+  clean = clean.replaceAll(
+      RegExp(r'\bJ\.?A\.?R\.?V\.?I\.?S\.(?=[,;:—–])', caseSensitive: false),
+      'Jarvis');
   // 2. Acronym with trailing dot before lowercase / mid-sentence word: J.A.R.V.I.S. is -> Jarvis is
-  clean = clean.replaceAll(RegExp(r'\bJ\.?A\.?R\.?V\.?I\.?S\.(?=\s+[a-z])', caseSensitive: false), 'Jarvis');
+  clean = clean.replaceAll(
+      RegExp(r'\bJ\.?A\.?R\.?V\.?I\.?S\.(?=\s+[a-z])', caseSensitive: false),
+      'Jarvis');
   // 3. Acronym with dots at end of sentence: I am J.A.R.V.I.S. -> I am Jarvis.
-  clean = clean.replaceAll(RegExp(r'\bJ\.A\.R\.V\.I\.S\.', caseSensitive: false), 'Jarvis.');
+  clean = clean.replaceAll(
+      RegExp(r'\bJ\.A\.R\.V\.I\.S\.', caseSensitive: false), 'Jarvis.');
   // 4. Plain acronym without dots or remaining forms: JARVIS online -> Jarvis online
-  clean = clean.replaceAll(RegExp(r'\bJ\.?A\.?R\.?V\.?I\.?S\b', caseSensitive: false), 'Jarvis');
+  clean = clean.replaceAll(
+      RegExp(r'\bJ\.?A\.?R\.?V\.?I\.?S\b', caseSensitive: false), 'Jarvis');
   // 5. Clean any stray dot-comma or duplicate dots
   clean = clean.replaceAll(RegExp(r'\.,'), ',');
   clean = clean.replaceAll(RegExp(r'\.{2,}'), '.');
@@ -392,7 +400,8 @@ String sanitizeTextForSpeech(String text) {
       .replaceAll('±', ' plus or minus ')
       .replaceAll('—', ' — ');
   // Snake case underscores
-  clean = clean.replaceAllMapped(_snakeCaseRegex, (m) => '${m.group(1)} ${m.group(2)}');
+  clean = clean.replaceAllMapped(
+      _snakeCaseRegex, (m) => '${m.group(1)} ${m.group(2)}');
   clean = clean.replaceAll('_', ' ');
   // Remove stage directions
   clean = clean.replaceAll(_stageDirectionsRegex, '');
@@ -423,32 +432,17 @@ class SpeedTestCandidate {
   });
 }
 
-/// Refreshed speed test candidate models from active NVIDIA catalog:
-/// - nvidia/nemotron-3-ultra-550b-a55b (desktop default)
-/// - poolside/laguna-xs-2.1 (fastest TTFS / TPS)
-/// - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning (30B reasoning)
-/// - nvidia/nemotron-3.5-bolt-e4b (4B compact chat)
-/// - nvidia/nemotron-3.5-lightning-30b-a3b (30B lightning)
-const List<SpeedTestCandidate> kDefaultSpeedTestCandidates = [
+const kDefaultSpeedTestCandidates = [
   SpeedTestCandidate(
-    id: 'nvidia/nemotron-3-ultra-550b-a55b',
-    label: 'Nemotron Ultra 550B',
-    isDesktopDefault: true,
-  ),
+      id: kDefaultDeepModel,
+      label: 'Nemotron Ultra 550B',
+      isDesktopDefault: true),
   SpeedTestCandidate(
-    id: 'poolside/laguna-xs-2.1',
-    label: 'Laguna XS 2.1',
-  ),
-  SpeedTestCandidate(
-    id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
-    label: 'Nemotron 3 Nano Omni 30B',
-  ),
-  SpeedTestCandidate(
-    id: 'nvidia/nemotron-3.5-bolt-e4b',
-    label: 'Nemotron 3.5 Bolt 4B',
-  ),
-  SpeedTestCandidate(
-    id: 'nvidia/nemotron-3.5-lightning-30b-a3b',
-    label: 'Nemotron 3.5 Lightning 30B',
-  ),
+      id: kDefaultFastModel, label: 'Nemotron 3.5 Lightning 30B'),
 ];
+
+const speechLanguages = {
+  'en-US': 'English',
+  'ta-IN': 'Tamil',
+  'ml-IN': 'Malayalam'
+};

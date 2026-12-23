@@ -32,7 +32,9 @@ String combineTranscripts(String prefix, String current) {
   if (p.isEmpty) return c;
   if (c.isEmpty) return p;
 
-  String norm(String w) => w.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  String norm(String w) => w
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^\p{L}\p{N}\p{M}]', unicode: true), '');
 
   final pw = p.split(RegExp(r'\s+'));
   final cw = c.split(RegExp(r'\s+'));
@@ -84,6 +86,7 @@ abstract class ISpeechRecognizer {
 
 class DefaultSpeechRecognizer implements ISpeechRecognizer {
   final stt.SpeechToText _recognizer;
+  void Function(double)? level;
   DefaultSpeechRecognizer([stt.SpeechToText? recognizer])
       : _recognizer = recognizer ?? stt.SpeechToText();
 
@@ -101,6 +104,7 @@ class DefaultSpeechRecognizer implements ISpeechRecognizer {
     dynamic listenOptions,
   }) {
     return _recognizer.listen(
+      onSoundLevelChange: level,
       onResult: (r) => onResult(r),
       listenOptions: listenOptions as stt.SpeechListenOptions?,
     );
@@ -275,6 +279,22 @@ class VoiceService {
         _flutterTts = flutterTts is INativeTts
             ? flutterTts
             : DefaultNativeTts(flutterTts is FlutterTts ? flutterTts : null) {
+    final recognizer = _speechRecognizer;
+    if (recognizer is DefaultSpeechRecognizer) {
+      recognizer.level = (v) {
+        if (_disposed || !_isHolding) return;
+        final normalized = ((v - 1) / 10).clamp(0.0, 1.0);
+        if (normalized > .23) {
+          if (!speechActive) debugPrint('[Amber] mic activity');
+          speechActive = true;
+          _quietSamples = 0;
+        } else if (normalized < .12 && ++_quietSamples >= 5) {
+          speechActive = false;
+        }
+        energy.value = energy.value * .6 + (speechActive ? normalized * .4 : 0);
+      };
+    }
+    _pcmPlayer.amplitude.addListener(_mix);
     _initAudioPlayer();
   }
 
@@ -287,7 +307,43 @@ class VoiceService {
     });
   }
 
+  final caption = ValueNotifier<String>('');
+  String _locale = 'en-US';
+  double _pace = kDefaultSpeechSpeed;
+  final _words = <String>[];
+  int _spokenMs = 0;
+  DateTime? _lastMix;
+  bool speechActive = false;
+  int _quietSamples = 0;
+  void _mix() {
+    if (_disposed || _isHolding) return;
+    energy.value = _pcmPlayer.amplitude.value;
+    final now = DateTime.now();
+    final dt = _lastMix == null ? 0 : now.difference(_lastMix!).inMilliseconds;
+    _lastMix = now;
+    if (energy.value < .012 || _words.isEmpty || _isPlaybackCancelled) return;
+    if (_state == VoiceState.thinking) setState(VoiceState.speaking);
+    if (_spokenMs == 0) debugPrint('[Amber] audible PCM mix');
+    _spokenMs += dt.clamp(1, 120);
+    // Fish supplies raw PCM without word timestamps. Pace short captions
+    // using active mixer time so network gaps and silence pause the reveal.
+    final end = (1 + (_spokenMs * _pace) ~/ 280).clamp(1, _words.length);
+    caption.value = _words.sublist(((end - 1) ~/ 6) * 6, end).join(' ');
+  }
+
+  final energy = ValueNotifier<double>(0);
+  bool _disposed = false;
+  FishAudioStreamService? _socket;
   void setState(VoiceState newState) {
+    if (_disposed) return;
+    if (newState != VoiceState.listening) speechActive = false;
+    if (newState == VoiceState.idle) {
+      energy.value = 0;
+      caption.value = '';
+      _words.clear();
+      _spokenMs = 0;
+      _lastMix = null;
+    }
     _state = newState;
     stateNotifier.value = newState;
   }
@@ -307,7 +363,9 @@ class VoiceService {
         },
         onStatus: (status) {
           debugPrint('[VoiceService] STT status: $status');
-          if (status == 'notListening' && _isHolding && !_isListeningCancelled) {
+          if (status == 'notListening' &&
+              _isHolding &&
+              !_isListeningCancelled) {
             _restartListening();
           }
         },
@@ -339,6 +397,7 @@ class VoiceService {
 
     final ok = await initSpeech();
     if (!ok) {
+      _isHolding = false;
       onNotice?.call('Speech recognition unavailable on this device.');
       return false;
     }
@@ -362,10 +421,10 @@ class VoiceService {
     if (!_isHolding || _isListeningCancelled) return;
 
     final lang = await _settingsService.getSttLanguage();
-    final preferOffline =
-        await _settingsService.getPreferOfflineRecognition();
+    final preferOffline = await _settingsService.getPreferOfflineRecognition();
 
     try {
+      if (!_isHolding || _isListeningCancelled) return;
       await _speechRecognizer.listen(
         onResult: (result) {
           String text = '';
@@ -463,6 +522,7 @@ class VoiceService {
   Future<void> stopPlayback() async {
     _isPlaybackCancelled = true;
     _playbackGeneration++;
+    _socket?.abort();
     // Kill the network leg too. Raising the generation only made us ignore the
     // reply; the request itself kept running, kept the connection busy, and on
     // the free tier still counted against the character cap.
@@ -505,9 +565,9 @@ class VoiceService {
     required String model,
     required double speed,
     required int generation,
-    required List<String> consumed,
   }) async {
     final socket = _streamServiceFactory();
+    _socket = socket;
     final player = _pcmPlayer;
     var heardAudio = false;
 
@@ -516,6 +576,7 @@ class VoiceService {
     try {
       if (!await player.beginTurn()) return false;
 
+      if (stale()) return true;
       final audio = socket.start(
         apiKey: apiKey,
         voiceId: voiceId,
@@ -523,20 +584,22 @@ class VoiceService {
         speed: speed,
       );
 
-      // Pump text in as the model produces it. Deliberately not awaited: the
-      // audio stream below must be consumed at the same time, which is the
-      // whole point of the exercise.
+      // Group tokens into whole phrases before they reach the synthesiser.
+      //
+      // The model emits a word or less at a time. Pushing each one and
+      // flushing made Fish synthesise "Good", "evening", "Sir" as three
+      // separate utterances, which is precisely how you get speech delivered
+      // word by word instead of spoken. A flush is a commitment to say what
+      // has been sent, so it has to land on a phrase boundary.
       var spoken = 0;
       final pumping = () async {
         try {
-          await for (final chunk in textStream) {
-            // Recorded so a failure here does not cost the fallback its text:
-            // a Dart stream can only be listened to once, and without this the
-            // REST route would inherit an empty one and say nothing at all.
-            consumed.add(chunk);
+          await for (final phrase
+              in _bufferStreamIntoSpeechChunks(textStream)) {
             if (stale()) break;
-            final clean = sanitizeTextForSpeech(chunk);
+            final clean = sanitizeTextForSpeech(phrase);
             if (clean.isEmpty) continue;
+            _words.addAll(clean.split(' '));
             spoken += clean.length;
             socket.pushText(clean);
             socket.flush();
@@ -552,6 +615,9 @@ class VoiceService {
           await player.stop();
           return true;
         }
+        if (!heardAudio) {
+          debugPrint('[Amber] first PCM ${chunk.elapsed.inMilliseconds}ms');
+        }
         heardAudio = true;
         await player.feed(chunk.pcm);
       }
@@ -563,13 +629,15 @@ class VoiceService {
       await player.waitUntilDone();
       if (spoken > 0) await _settingsService.recordFishUsage(spoken);
       if (!stale() && _state == VoiceState.speaking) setState(VoiceState.idle);
-      return true;
+      return heardAudio || spoken == 0;
     } catch (e) {
       debugPrint('[VoiceService] streaming voice failed: $e');
+      if (stale()) return true;
       await player.stop();
       // Only worth retrying by another route if nothing was ever heard.
       return heardAudio;
     } finally {
+      if (identical(_socket, socket)) _socket = null;
       socket.dispose();
     }
   }
@@ -578,21 +646,26 @@ class VoiceService {
     Stream<String> textStream, {
     bool? overrideSpeakReplies,
   }) async {
+    final before = _playbackGeneration;
     final speakAllowed =
         overrideSpeakReplies ?? await _settingsService.getSpeakReplies();
-    if (!speakAllowed) return;
+    if (!speakAllowed || before != _playbackGeneration || _disposed) return;
 
     _playbackGeneration++;
     final currentGen = _playbackGeneration;
     _isPlaybackCancelled = false;
-    setState(VoiceState.speaking);
+    setState(VoiceState.thinking);
 
-    final fishKey = await _settingsService.getFishApiKey();
+    _locale = await _settingsService.getSttLanguage();
+    final regional = _locale.startsWith('ta') || _locale.startsWith('ml');
+    _pcmPlayer.gain = await _settingsService.getVolume();
+    final fishKey = regional ? '' : await _settingsService.getFishApiKey();
     final voiceId = await _settingsService.getFishVoiceId();
     final fishModel = await _settingsService.getFishModel();
     final speechSpeed = await _settingsService.getSpeechSpeed();
+    _pace = speechSpeed;
     final fallbackAllowed =
-        await _settingsService.getFallbackToPhoneVoice();
+        regional || await _settingsService.getFallbackToPhoneVoice();
     final isCapReached = await _settingsService.isFishDailyCapReached();
 
     // Preferred route: stream text into Fish's live socket and play the PCM
@@ -600,31 +673,47 @@ class VoiceService {
     // Falls through to the per-chunk REST path below when the socket cannot
     // be established — a long-lived connection on a mobile network is not
     // something to depend on without a way back.
+    if (currentGen != _playbackGeneration) return;
     var remainingText = textStream;
     if (fishKey.trim().isNotEmpty && !isCapReached && _streamingWorthTrying) {
-      final consumed = <String>[];
+      // Duplicate the single-subscription token stream while the socket opens.
+      // The backup queues tokens until we know whether REST needs them.
+      final primary = StreamController<String>();
+      final backup = StreamController<String>();
+      final source = textStream.listen((token) {
+        if (!primary.isClosed) primary.add(token);
+        if (!backup.isClosed) backup.add(token);
+      }, onDone: () {
+        primary.close();
+        backup.close();
+      }, onError: (Object e) {
+        primary.close();
+        backup.close();
+      }, cancelOnError: true);
+      backup.onCancel = source.cancel;
       final streamed = await _speakStreaming(
-        textStream: textStream,
+        textStream: primary.stream,
         apiKey: fishKey,
         voiceId: voiceId,
         model: fishModel,
         speed: speechSpeed,
         generation: currentGen,
-        consumed: consumed,
       );
-      if (streamed) return;
+      primary.close();
+      if (streamed || currentGen != _playbackGeneration) {
+        await source.cancel();
+        backup.close();
+      }
+      if (currentGen != _playbackGeneration) return;
+      if (streamed) {
+        setState(VoiceState.idle);
+        return;
+      }
       // Opening the socket costs time, and a network that refused it once will
       // usually refuse it again. Stand down briefly rather than making every
       // reply wait on the same failure before falling back.
       _streamingDownUntil = DateTime.now().add(const Duration(minutes: 2));
-      // Replay whatever the failed attempt swallowed, then carry on with the
-      // rest, so the fallback speaks the whole answer rather than its tail.
-      remainingText = consumed.isEmpty
-          ? textStream
-          : () async* {
-              yield* Stream<String>.fromIterable(consumed);
-              yield* textStream;
-            }();
+      remainingText = backup.stream;
     }
 
     bool useFish = fishKey.trim().isNotEmpty && !isCapReached;
@@ -704,6 +793,7 @@ class VoiceService {
           audioResult.bytes != null &&
           audioResult.bytes!.isNotEmpty) {
         try {
+          setState(VoiceState.speaking);
           await _playAudioBytes(audioResult.bytes!);
           chunkPlayed = true;
         } catch (e) {
@@ -724,7 +814,7 @@ class VoiceService {
 
     if (!_isPlaybackCancelled &&
         currentGen == _playbackGeneration &&
-        _state == VoiceState.speaking) {
+        !_isHolding) {
       setState(VoiceState.idle);
     }
   }
@@ -773,7 +863,8 @@ class VoiceService {
       msg = msg.replaceAll(secretKey.trim(), '[REDACTED]');
     }
     msg = msg.replaceAll(
-      RegExp(r'(?:Bearer\s+|api[_-]?key[:=]\s*)[a-zA-Z0-9_\-\.]{8,}', caseSensitive: false),
+      RegExp(r'(?:Bearer\s+|api[_-]?key[:=]\s*)[a-zA-Z0-9_\-\.]{8,}',
+          caseSensitive: false),
       '[REDACTED]',
     );
     if (msg.contains('401') || msg.contains('403')) {
@@ -785,7 +876,8 @@ class VoiceService {
     if (msg.contains('429')) {
       return 'Rate limit reached (429).';
     }
-    if (msg.contains('SocketException') || msg.contains('Network is unreachable')) {
+    if (msg.contains('SocketException') ||
+        msg.contains('Network is unreachable')) {
       return 'Network connection error.';
     }
     return msg;
@@ -837,9 +929,52 @@ class VoiceService {
     _currentPlaybackCompleter = Completer<void>();
 
     try {
-      await _flutterTts.setLanguage('en-GB'); // British accent preference
-      await _flutterTts.setPitch(0.92); // Slightly lower pitch for Jarvis persona
-      await _flutterTts.setSpeechRate(0.5);
+      final generation = _playbackGeneration;
+      final lang = _locale.startsWith('en') ? 'en-GB' : _locale;
+      final native = _flutterTts;
+      if (native is DefaultNativeTts &&
+          Platform.isAndroid &&
+          await native._tts.isLanguageAvailable(lang) != true) {
+        onNotice?.call(
+            'Install the $lang voice in Android text-to-speech settings.');
+        return;
+      }
+      await _flutterTts.setLanguage(lang);
+      await _flutterTts
+          .setPitch(0.92); // Slightly lower pitch for Jarvis persona
+      await _flutterTts.setSpeechRate(.5 * _pace);
+      if (native is DefaultNativeTts && Platform.isAndroid) {
+        final dir = await Directory.systemTemp.createTemp('jarvis-speech-');
+        try {
+          final file = File('${dir.path}/speech.wav');
+          await native._tts.awaitSynthCompletion(true);
+          final ok = await native._tts
+              .synthesizeToFile(text, file.path, true)
+              .timeout(const Duration(seconds: 12));
+          if (generation != _playbackGeneration) return;
+          final wave = ok == 1 ? monoWave(await file.readAsBytes()) : null;
+          if (wave != null &&
+              generation == _playbackGeneration &&
+              await _pcmPlayer.beginTurn(rate: wave.$1)) {
+            if (generation != _playbackGeneration) return;
+            _words
+              ..clear()
+              ..addAll(text.split(' '));
+            _spokenMs = 0;
+            _lastMix = null;
+            await _pcmPlayer.feed(wave.$2);
+            _pcmPlayer.endOfSpeech();
+            await _pcmPlayer.waitUntilDone();
+            return;
+          }
+        } catch (_) {
+          debugPrint('[Amber] using direct phone speech');
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      }
+      if (generation != _playbackGeneration) return;
+      setState(VoiceState.speaking);
 
       _flutterTts.setCompletionHandler(() {
         if (_currentPlaybackCompleter != null &&
@@ -876,48 +1011,51 @@ class VoiceService {
   }
 
   /// Buffers streamed tokens into complete sentence and clause chunks.
-  Stream<String> _bufferStreamIntoSpeechChunks(Stream<String> tokenStream) async* {
+  Stream<String> _bufferStreamIntoSpeechChunks(
+      Stream<String> tokenStream) async* {
     var buffer = '';
     var sentCount = 0;
 
     await for (final token in tokenStream) {
       if (_isPlaybackCancelled) break;
       buffer += token;
-
-      // Check for complete sentence
-      final sentenceCut = findSentenceBoundary(buffer, minLength: 4);
-      if (sentenceCut > 0) {
-        final chunk = buffer.substring(0, sentenceCut).trim();
-        buffer = buffer.substring(sentenceCut).trimLeft();
-        if (chunk.isNotEmpty) {
-          sentCount++;
-          yield chunk;
-          continue;
+      while (buffer.isNotEmpty) {
+        // Check for complete sentence
+        final sentenceCut = findSentenceBoundary(buffer, minLength: 4);
+        if (sentenceCut > 0) {
+          final chunk = buffer.substring(0, sentenceCut).trim();
+          buffer = buffer.substring(sentenceCut).trimLeft();
+          if (chunk.isNotEmpty) {
+            sentCount++;
+            yield chunk;
+            continue;
+          }
         }
-      }
 
-      // Check clause boundary if buffer has grown
-      final clauseCut = findClauseBoundary(buffer, sentCount: sentCount);
-      if (clauseCut > 0 && buffer.length > 30) {
-        final chunk = buffer.substring(0, clauseCut).trim();
-        buffer = buffer.substring(clauseCut).trimLeft();
-        if (chunk.isNotEmpty) {
-          sentCount++;
-          yield chunk;
-          continue;
+        // Check clause boundary if buffer has grown
+        final clauseCut = findClauseBoundary(buffer, sentCount: sentCount);
+        if (clauseCut > 0 && buffer.length > 30) {
+          final chunk = buffer.substring(0, clauseCut).trim();
+          buffer = buffer.substring(clauseCut).trimLeft();
+          if (chunk.isNotEmpty) {
+            sentCount++;
+            yield chunk;
+            continue;
+          }
         }
-      }
 
-      // Safety run-on flush at 160+ chars
-      final safetyCut = findSafetyFlushBoundary(buffer);
-      if (safetyCut > 0) {
-        final chunk = buffer.substring(0, safetyCut).trim();
-        buffer = buffer.substring(safetyCut).trimLeft();
-        if (chunk.isNotEmpty) {
-          sentCount++;
-          yield chunk;
-          continue;
+        // Safety run-on flush at 160+ chars
+        final safetyCut = findSafetyFlushBoundary(buffer);
+        if (safetyCut > 0) {
+          final chunk = buffer.substring(0, safetyCut).trim();
+          buffer = buffer.substring(safetyCut).trimLeft();
+          if (chunk.isNotEmpty) {
+            sentCount++;
+            yield chunk;
+            continue;
+          }
         }
+        break;
       }
     }
 
@@ -929,8 +1067,17 @@ class VoiceService {
   }
 
   void dispose() {
+    _disposed = true;
+    _isHolding = false;
+    _isListeningCancelled = true;
+    if (_isSttInitialized) unawaited(_speechRecognizer.cancel());
+    unawaited(stopPlayback().whenComplete(() {
+      _pcmPlayer.dispose();
+      _audioPlayer.dispose();
+    }));
+    energy.dispose();
+    caption.dispose();
     _playerCompleteSub?.cancel();
-    _audioPlayer.dispose();
     stateNotifier.dispose();
   }
 }

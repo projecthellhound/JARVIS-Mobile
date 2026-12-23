@@ -5,50 +5,39 @@
 
 ---
 
-## Overview
+## Install Amber
 
-J.A.R.V.I.S. Mobile provides:
-- **Free Frontier Intelligence:** Connects directly to NVIDIA's free hosted NIM endpoints (via standard OpenAI-compatible completions API) with no paid subscriptions, no Groq, and no third-party tracking.
-- **Conversational By Default:** Every turn is answered by `nvidia/nemotron-3.5-bolt-e4b` — the fastest free model that still holds the J.A.R.V.I.S. persona (~0.30s to first token, ~0.52s to first spoken sentence). There is no keyword routing; the model itself decides how much depth a question deserves. The `nvidia/nemotron-3-ultra-550b-a55b` frontier model remains available on demand via the Deep toggle or Settings.
-- **Desktop-Matched Request Shape:** Matching temperature (0.5), top_p (0.9), max_tokens (4096), low-latency SSE streaming, and `<think>` reasoning filter.
-- **Full Voice Loop:** Voice-first HUD interface with hold-to-talk speech recognition, live partial transcript, slide-to-cancel, and pause-tolerant continuous listening.
-- **Neural Voice & Fallback:** Streaming Fish Audio REST TTS (`POST https://api.fish.audio/v1/tts`) using the desktop voice ID (`05b36da8574341d0803391491850db20`) and model (`s2.1-pro-free`), with automatic fallback to native Android speech (`flutter_tts`) when keys are omitted, credits deplete, or daily caps are reached.
-- **Barge-In Support:** Instant interruption on mic tap or stop button to immediately cut off speech and clear playback buffers.
-- **Model Speed Test:** Benchmark the free NVIDIA chat models available to your key, measuring Time to First Token (TTFT) and Time to First Sentence (TTFS), with automatic retries for models requiring different settings and clear indication for retired endpoints.
-- **Holographic HUD Interface:** Near-black background (`#000005`) with cyan (`#00F0FF`) and orange (`#FF9D2E`) glowing accents matching the desktop console design.
+Download [jarvis.apk](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest/download/jarvis.apk) from GitHub Releases. Use the universal package if you are unsure which CPU your phone has. To share it, open Downloads, select the APK and tap Share. An ADB installation alone does not put a copy in Downloads.
 
----
+### Connect your keys
 
-## Install
+1. Open Settings using the gear in the upper right. Select your hosted model provider. NVIDIA is the default.
+2. Enter your own provider API key and [Fish Audio key](https://fish.audio/app/developers). Both fields save automatically. No voice ID, system prompt or model tuning is required for the default setup.
+3. Allow microphone access when prompted. Hold the mic to speak, release to send or slide up to cancel. Hold again during playback to interrupt.
 
-Grab `jarvis.apk` and tap it on your phone (you will need to allow installs from
-unknown sources), or `adb install -r jarvis.apk`. Android 5.0+.
+NVIDIA automatic routing uses Lightning and can retry Ultra. Refresh in the model picker sends up to two small test prompts to your account. Only candidates that return chat text appear. Other presets require provider access to the preset model. Custom endpoints require a compatible HTTPS URL and model ID. Provider availability, quotas and charges vary.
 
-To build it yourself:
+### Voice and touch
+
+- Tap the core or drag down for the transcript. The keyboard button docks it above the text field. Drag the docked core sideways to move it or up to return to voice.
+- Choose English, Tamil or Malayalam under Speech & Address. English uses Fish. Tamil and Malayalam require Android speech recognition and text-to-speech support for the selected language. Preview voice uses the current settings and may consume Fish credits.
+- PCM playback starts at 100% gain. Use the volume slider to boost quiet speech up to 200%. Peak limiting reduces clipping. The control does not change Android media volume.
+- Say “Call me Alex” or edit Call me in Settings. Clear the field to skip honorifics.
+- Tap the shield for the armour hologram. Drag to rotate and pinch to zoom. Tap the title to replay startup.
+- Direct commands “open calculator”, “open clock” and “open phone settings” launch Android activities when available. Model output cannot launch apps.
+
+### Privacy
+
+Keys are stored with Flutter Secure Storage. The selected provider receives the conversation and persona. Fish receives speech text for English synthesis. Android speech services may process audio online. History and preferences remain in app storage. Sharing the signed APK does not include app data.
+
+### Build
+
+Configure the release signer in a local, untracked `android/key.properties`. A build without it uses a debug signer and should stay local.
 
 ```sh
-./build_apk.sh            # dist/jarvis.apk       — one file, installs on any phone
-./build_apk.sh --split    # dist/jarvis-<abi>.apk — ~18MB each, per architecture
+./build_apk.sh
+./build_apk.sh --split
 ```
-
-> **Note:** release builds are currently signed with the Android debug key, which is
-> fine for sideloading but not suitable for Play Store distribution.
-
----
-
-## Bring-Your-Own-Key Setup
-
-The app operates on a free Bring-Your-Own-Key (BYOK) model:
-
-1. **NVIDIA NIM (Required for LLM):** Obtain a free key from [build.nvidia.com](https://build.nvidia.com/explore/discover).
-2. **Fish Audio (Optional for Voice):** Obtain a free key from [fish.audio/app/developers](https://fish.audio/app/developers). If omitted, the app automatically uses your phone's built-in system voice.
-3. Open **Settings** in J.A.R.V.I.S. Mobile.
-4. Paste your keys into the masked input fields.
-5. Keys are stored locally on your device in the Android Keystore via `flutter_secure_storage`. Keys are never logged, never transmitted to third parties, and never included in error messages.
-
-> **Notice:** NVIDIA's free hosted endpoints and Fish Audio's free tiers are subject to their respective rate limits, availability, and terms of service.
-
----
 
 ## Legal Disclaimer
 
