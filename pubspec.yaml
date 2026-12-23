@@ -11,6 +11,8 @@ dependencies:
   flutter:
     sdk: flutter
   http: ^1.2.2
+  xml: ^6.5.0
+  html: ^0.15.4
   flutter_secure_storage: ^9.2.2
   shared_preferences: ^2.3.2
   speech_to_text: ^7.5.0
@@ -32,6 +34,3 @@ flutter:
   # but every Icons.* glyph renders as an empty tofu box — including the mic
   # button and the whole bottom navigation bar.
   uses-material-design: true
-
-  shaders:
-    - shaders/jarvis_core.frag

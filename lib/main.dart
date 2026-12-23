@@ -30,7 +30,7 @@ class _JarvisMobileAppState extends State<JarvisMobileApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'J.A.R.V.I.S.',
+      title: 'Jarvis',
       debugShowCheckedModeBanner: false,
       theme: HudTheme.themeData,
       home: _HomeShell(settingsService: _settingsService),

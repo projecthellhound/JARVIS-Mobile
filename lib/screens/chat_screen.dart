@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:url_launcher/url_launcher.dart';
+import '../services/assistant_tools.dart';
+import '../services/spoken_search.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -38,9 +41,11 @@ class _ChatScreenState extends State<ChatScreen>
       vsync: this, duration: const Duration(milliseconds: 8780))
     ..forward();
   late final _suit = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 720));
+      vsync: this,
+      duration: const Duration(milliseconds: 2150),
+      reverseDuration: const Duration(milliseconds: 580));
   double _dockX = .5;
-  double yaw = -.24, zoom = 1, baseZoom = 1;
+  double yaw = 0, zoom = 1, baseZoom = 1;
   Phase? flash;
   Timer? timer;
   void signal(Phase p) {
@@ -91,6 +96,8 @@ class _ChatScreenState extends State<ChatScreen>
 
   bool _voiceMode = true;
   bool _speakerMuted = false;
+  int? _micPointer;
+  bool _briefPending = true, _briefPlaying = false;
   bool _isHoldingMic = false;
   bool _isSlidingToCancel = false;
   bool _forceDeepNextMessage = false;
@@ -119,6 +126,11 @@ class _ChatScreenState extends State<ChatScreen>
     _boot.addStatusListener((s) {
       if (mounted) setState(() {});
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.voiceService == null) {
+        unawaited(_welcome(replay: true));
+      }
+    });
     _reveal = AnimationController(vsync: this, value: 0);
 
     _loadHistory();
@@ -126,6 +138,96 @@ class _ChatScreenState extends State<ChatScreen>
       widget.settingsService.getApiKey().then((key) {
         if (mounted && key.isEmpty) setState(() => _needsSetup = true);
       });
+    }
+  }
+
+  Timer? _dismissSuit;
+  bool _demo = false;
+  void _endDemo() {
+    _voiceService.stateNotifier.removeListener(_systemsCue);
+    _dismissSuit?.cancel();
+    if (_demo && mounted) setState(() => _demo = false);
+  }
+
+  void _startDemo() {
+    _endDemo();
+    setState(() {
+      _demo = true;
+      yaw = 0;
+      zoom = 1;
+    });
+  }
+
+  void _systemsCue() {
+    if (!mounted ||
+        !_demo ||
+        !_briefPlaying ||
+        _voiceService.state != VoiceState.speaking ||
+        !_voiceMode ||
+        _isHoldingMic ||
+        _isStreaming ||
+        _reveal.value != 0 ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _voiceService.stateNotifier.removeListener(_systemsCue);
+    debugPrint('[Jarvis] systems audio started, assembling suit');
+    _suit.forward(from: 0);
+    _dismissSuit = Timer(const Duration(milliseconds: 3800), () {
+      if (!mounted || !_demo) return;
+      _suit.reverse();
+      _endDemo();
+    });
+  }
+
+  DateTime? _away;
+  int _intro = 0;
+  Future<void> _welcome({bool replay = false}) async {
+    final intro = ++_intro;
+    final turn = _turnId;
+    final settings = widget.settingsService;
+    if ((await settings.getApiKey()).trim().isEmpty &&
+        (await settings.getFishApiKey()).trim().isEmpty) {
+      return;
+    }
+    final brief = await settings.launchBrief(DateTime.now(), replay: replay);
+    if (!mounted ||
+        intro != _intro ||
+        turn != _turnId ||
+        !_briefPending ||
+        brief == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        _speakerMuted ||
+        _isHoldingMic ||
+        _isStreaming ||
+        !_voiceMode ||
+        _reveal.value != 0) {
+      return;
+    }
+    _briefPending = false;
+    _startDemo();
+    _briefPlaying = true;
+    try {
+      await _voiceService.speakText(brief);
+      if (!mounted || !_demo || intro != _intro || turn != _turnId) return;
+      final line = await settings.systemsLine();
+      if (!mounted ||
+          !_demo ||
+          intro != _intro ||
+          turn != _turnId ||
+          _speakerMuted) {
+        return;
+      }
+      // The first audible mixer frame of this phrase starts the hologram.
+      _voiceService.stateNotifier.addListener(_systemsCue);
+      await _voiceService.speakText(line);
+    } finally {
+      if (mounted && intro == _intro) {
+        _voiceService.stateNotifier.removeListener(_systemsCue);
+        _briefPlaying = false;
+        if (_demo && _suit.value == 0 && !_suit.isAnimating) _endDemo();
+      }
     }
   }
 
@@ -159,8 +261,136 @@ class _ChatScreenState extends State<ChatScreen>
     await _sendUserQuery(text, isVoice: false);
   }
 
+  Future<void> _runTool(AssistantTool tool) async {
+    final turn = ++_turnId;
+    _briefPending = false;
+    await _voiceService.stopPlayback();
+    if (!mounted || turn != _turnId) return;
+    FocusScope.of(context).unfocus();
+    if (tool.kind == 'location' ||
+        (tool.kind == 'weather' && tool.query.isEmpty)) {
+      final destination =
+          tool.kind == 'location' ? 'Google Maps' : 'Open-Meteo';
+      final allow = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                  title: const Text('Use approximate location?'),
+                  content: Text(
+                      'Send your approximate coordinates to $destination for this request?'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel')),
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Use once')),
+                  ]));
+      if (allow != true || !mounted || turn != _turnId) return;
+    }
+    final locale = await widget.settingsService.getSttLanguage();
+    if (!mounted || turn != _turnId) return;
+    _voiceService.setState(VoiceState.thinking);
+    List<SearchHit> hits = [];
+    ToolResult? result;
+    if (tool.kind == 'search') {
+      hits = await SpokenSearch.find(tool.query);
+      if (!mounted || turn != _turnId) return;
+      if (hits.isEmpty) {
+        result = card('Web search',
+            'I couldn’t retrieve any search results just now. Please try again.',
+            source: tool.url);
+      } else {
+        final client = NvidiaApiService();
+        _activeApiService = client;
+        String summary = '';
+        try {
+          summary = await SpokenSearch.explain(
+                  tool.query, hits, widget.settingsService, client)
+              .timeout(const Duration(seconds: 16));
+        } catch (_) {
+          // Network errors still leave us with the original result excerpts.
+        } finally {
+          if (identical(client, _activeApiService)) _activeApiService = null;
+          client.dispose();
+        }
+        if (summary.isEmpty) {
+          summary =
+              'I found these results. ${hits.take(2).map((h) => "${h.title}. ${h.snippet}").join(" ")}';
+        }
+        result = card('Web search', summary, speak: true);
+      }
+    } else {
+      result = await tool.run(locale);
+    }
+    if (!mounted || turn != _turnId) return;
+    _voiceService.setState(VoiceState.idle);
+    if (result == null) {
+      if (!_speakerMuted) {
+        unawaited(_voiceService.speakText(switch (tool.kind) {
+          'calendar' => 'Opening your calendar.',
+          'event' => 'Review the event in Calendar and save it when ready.',
+          'navigate' => 'Opening directions.',
+          _ => 'Opening the map.'
+        }));
+      }
+      return;
+    }
+    final answer = result;
+    if (!_speakerMuted) {
+      unawaited(_voiceService.speakChunks(Stream.value(answer.text),
+          phoneOnly: tool.kind == 'agenda'));
+    }
+    await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: Text(answer.title),
+                scrollable: true,
+                content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SelectableText(answer.text),
+                      if (hits.isNotEmpty) const Divider(),
+                      for (final hit in hits)
+                        TextButton.icon(
+                            onPressed: () async {
+                              await _voiceService.stopPlayback();
+                              await launchUrl(hit.link,
+                                  mode: LaunchMode.externalApplication);
+                            },
+                            icon: const Icon(Icons.open_in_new, size: 16),
+                            label: Text(hit.title,
+                                maxLines: 2, overflow: TextOverflow.ellipsis)),
+                    ]),
+                actions: [
+                  if (answer.source != null)
+                    TextButton(
+                        onPressed: () async {
+                          if (!_speakerMuted) {
+                            await _voiceService.stopPlayback();
+                          }
+                          if (!await launchUrl(answer.source!,
+                                  mode: LaunchMode.externalApplication) &&
+                              mounted) {
+                            _voiceService.onNotice
+                                ?.call('Unable to open source.');
+                          }
+                        },
+                        child: const Text('Open source')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Close')),
+                ]));
+    if (mounted && turn == _turnId && !_speakerMuted) {
+      await _voiceService.stopPlayback();
+    }
+  }
+
   Future<void> _sendUserQuery(String text, {bool isVoice = false}) async {
     if (text.isEmpty || _isStreaming) return;
+
+    final tool = AssistantTool.parse(text);
+    if (tool != null) return _runTool(tool);
 
     // Only direct user commands can reach the native allowlist.
     final action = RegExp(
@@ -171,6 +401,11 @@ class _ChatScreenState extends State<ChatScreen>
       await _voiceService.stopPlayback();
       final opened = await const MethodChannel('jarvis/launch')
           .invokeMethod<bool>(action[1]!.toLowerCase());
+      if (mounted && !_speakerMuted) {
+        unawaited(_voiceService.speakText(opened == true
+            ? 'Opening ${action[1]}.'
+            : 'No compatible app is installed.'));
+      }
       if (mounted && opened != true) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('No compatible app is installed.')));
@@ -468,7 +703,7 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
-  void _stopStreaming() {
+  void _stopStreaming({bool stopAudio = true}) {
     // Retire the turn first. Anything still in flight — a streamed token, a
     // synthesis response already on the wire — checks this id before it is
     // allowed to touch the transcript or the speakers, so a late arrival
@@ -480,7 +715,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (_ttsStreamController != null && !_ttsStreamController!.isClosed) {
       _ttsStreamController!.close();
     }
-    _voiceService.stopPlayback();
+    if (stopAudio) _voiceService.stopPlayback();
     if (_streamBuffer.isNotEmpty) {
       final isDeep =
           _activeModel.contains('550b') || _activeModel.contains('deep');
@@ -537,10 +772,12 @@ class _ChatScreenState extends State<ChatScreen>
     if (_isHoldingMic) return;
     if (_voiceService.state != VoiceState.idle || _isStreaming) {
       HapticFeedback.mediumImpact();
-      _stopStreaming();
+      _stopStreaming(stopAudio: false);
       signal(Phase.interrupted);
     }
 
+    _briefPending = false;
+    _micPointer = event.pointer;
     _dragStartPos = event.position;
     setState(() {
       _isHoldingMic = true;
@@ -551,21 +788,21 @@ class _ChatScreenState extends State<ChatScreen>
 
     final started = await _voiceService.startListening(
       onPartial: (transcript) {
-        if (mounted) {
+        if (mounted && _micPointer == event.pointer) {
           setState(() {
             _partialSpeechText = transcript;
           });
         }
       },
     );
-    if (!started && mounted && _isHoldingMic) {
+    if (!started && mounted && _micPointer == event.pointer && _isHoldingMic) {
       _isHoldingMic = false;
       signal(Phase.error);
     }
   }
 
   void _handlePointerMove(PointerMoveEvent event) {
-    if (!_isHoldingMic) return;
+    if (!_isHoldingMic || event.pointer != _micPointer) return;
     final dy = event.position.dy - _dragStartPos.dy;
     final dx = (event.position.dx - _dragStartPos.dx).abs();
 
@@ -582,7 +819,7 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _handlePointerUp(PointerUpEvent event) async {
-    if (!_isHoldingMic) return;
+    if (!_isHoldingMic || event.pointer != _micPointer) return;
 
     if (_isSlidingToCancel) {
       HapticFeedback.lightImpact();
@@ -604,14 +841,19 @@ class _ChatScreenState extends State<ChatScreen>
           _partialSpeechText = '';
         });
       }
-      if (transcript.trim().isNotEmpty) {
+      if (!mounted || _micPointer != event.pointer) return;
+      if (transcript.trim().isEmpty) {
+        signal(Phase.error);
+        _voiceService.onNotice?.call(
+            'No speech received. Hold until Listening appears, then speak.');
+      } else {
         await _sendUserQuery(transcript.trim(), isVoice: true);
       }
     }
   }
 
   Future<void> _handlePointerCancel(PointerCancelEvent event) async {
-    if (!_isHoldingMic) return;
+    if (!_isHoldingMic || event.pointer != _micPointer) return;
     await _voiceService.cancelListening();
     if (mounted) {
       setState(() {
@@ -636,6 +878,24 @@ class _ChatScreenState extends State<ChatScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _away != null) {
+      final elapsed = DateTime.now().difference(_away!);
+      _away = null;
+      if (elapsed.inHours >= 6 &&
+          !_briefPlaying &&
+          _voiceService.state == VoiceState.idle) {
+        _briefPending = true;
+        unawaited(_welcome());
+      }
+    }
+    if (state == AppLifecycleState.paused) {
+      _endDemo();
+      _away = DateTime.now();
+      _briefPending = false;
+      _micPointer = null;
+      if (_briefPlaying) unawaited(_voiceService.stopPlayback());
+      unawaited(widget.settingsService.recordActivity(DateTime.now()));
+    }
     if (state == AppLifecycleState.paused && _isHoldingMic) {
       unawaited(_voiceService.cancelListening());
       setState(() {
@@ -653,8 +913,10 @@ class _ChatScreenState extends State<ChatScreen>
     _activeApiService?.dispose();
     _ttsStreamController?.close();
     _turnId++;
+    _voiceService.stateNotifier.removeListener(_systemsCue);
     _voiceService.onNotice = null;
     timer?.cancel();
+    _dismissSuit?.cancel();
     _clock.dispose();
     _boot.dispose();
     _suit.dispose();
@@ -670,29 +932,31 @@ class _ChatScreenState extends State<ChatScreen>
     return ValueListenableBuilder<VoiceState>(
       valueListenable: _voiceService.stateNotifier,
       builder: (context, voiceState, _) {
-        return Scaffold(
-          appBar: _boot.isCompleted
-              ? _buildAppBar()
-              : AppBar(backgroundColor: Colors.black),
-          body: Column(
-            children: [
-              // Conversation region. The core lives in here rather than above
-              // the whole screen, so it can travel without ever colliding with
-              // the controls below.
-              Expanded(child: _buildConversationArea()),
-              if (_needsSetup && _boot.isCompleted)
-                TextButton.icon(
-                    onPressed: _settings,
-                    icon: const Icon(Icons.key),
-                    label: const Text('Connect provider and Fish Audio')),
+        return Listener(
+            onPointerDown: (_) => _endDemo(),
+            child: Scaffold(
+              appBar: _boot.isCompleted
+                  ? _buildAppBar()
+                  : AppBar(backgroundColor: Colors.black),
+              body: Column(
+                children: [
+                  // Conversation region. The core lives in here rather than above
+                  // the whole screen, so it can travel without ever colliding with
+                  // the controls below.
+                  Expanded(child: _buildConversationArea()),
+                  if (_needsSetup && _boot.isCompleted)
+                    TextButton.icon(
+                        onPressed: _settings,
+                        icon: const Icon(Icons.key),
+                        label: const Text('Connect provider and Fish Audio')),
 
-              // Bottom control area (voice-first or keyboard)
-              _voiceMode
-                  ? _buildVoiceControlArea(voiceState)
-                  : _buildKeyboardInputBar(),
-            ],
-          ),
-        );
+                  // Bottom control area (voice-first or keyboard)
+                  _voiceMode
+                      ? _buildVoiceControlArea(voiceState)
+                      : _buildKeyboardInputBar(),
+                ],
+              ),
+            ));
       },
     );
   }
@@ -716,15 +980,20 @@ class _ChatScreenState extends State<ChatScreen>
           }),
       backgroundColor: Colors.black,
       title: TextButton(
-          onPressed: () {
+          onPressed: () async {
+            if (_isHoldingMic || _isStreaming) return;
+            await _voiceService.stopPlayback();
+            if (!mounted) return;
+            _briefPending = true;
             _reveal.value = 0;
             _suit.value = 0;
             setState(() => _voiceMode = true);
             _clock.value = 0;
             _clock.repeat();
             _boot.forward(from: 0);
+            unawaited(_welcome(replay: true));
           },
-          child: const Text('JARVIS',
+          child: const Text('Jarvis',
               style: TextStyle(
                   color: amber,
                   letterSpacing: 5,
@@ -748,7 +1017,9 @@ class _ChatScreenState extends State<ChatScreen>
   /// Map the app's flags onto the desktop core's state machine.
   Phase get _coreState {
     if (!_boot.isCompleted) return Phase.booting;
-    if (_isHoldingMic) return Phase.listening;
+    if (_isHoldingMic && _voiceService.state == VoiceState.listening) {
+      return Phase.listening;
+    }
     if (flash != null) return flash!;
     if (_voiceService.state == VoiceState.speaking) return Phase.speaking;
     if (_isStreaming || _voiceService.state == VoiceState.thinking) {
@@ -768,7 +1039,7 @@ class _ChatScreenState extends State<ChatScreen>
         return AnimatedBuilder(
           animation: _reveal,
           builder: (context, _) {
-            final t = Curves.easeInOutCubic.transform(_reveal.value);
+            final t = _reveal.value;
             final large = math.min(box.maxWidth * 1.08, box.maxHeight);
             final size = large + (_coreSmall - large) * t;
 
@@ -869,31 +1140,40 @@ class _ChatScreenState extends State<ChatScreen>
                           return;
                         }
                         _reveal.value = (_reveal.value +
-                                d.focalPointDelta.dy / (box.maxHeight * .45))
+                                d.focalPointDelta.dy /
+                                    math.max(80,
+                                        (box.maxHeight - _coreSmall) / 2 - 8))
                             .clamp(0, 1);
                       }
                     },
                     onScaleEnd: (d) {
-                      if (_suit.value == 0) {
+                      if (_boot.isCompleted && _suit.value == 0) {
                         final dy = d.velocity.pixelsPerSecond.dy;
-                        _settleReveal(
-                            dy.abs() > 450 ? dy > 0 : _reveal.value > .5);
+                        final open =
+                            dy.abs() > 450 ? dy > 0 : _reveal.value > .5;
+                        if (open && _voiceMode) {
+                          setState(() => _voiceMode = false);
+                        }
+                        _settleReveal(open);
                       }
                     },
                     onTap: () {
                       if (!_boot.isCompleted) {
+                        _briefPending = false;
+                        if (_briefPlaying) {
+                          unawaited(_voiceService.stopPlayback());
+                        }
                         _boot.value = 1;
                       } else if (_suit.value > 0) {
                         _suit.reverse();
-                      } else {
-                        _settleReveal(t < .5);
                       }
                     },
                     child: Stack(fit: StackFit.expand, children: [
                       RepaintBoundary(
                           child: CustomPaint(
                               painter: Amber(_clock, _suit, _coreState,
-                                  _voiceService.energy))),
+                                  _voiceService.energy,
+                                  demo: _demo))),
                       RepaintBoundary(
                           child: CustomPaint(
                               isComplex: true,
@@ -914,6 +1194,10 @@ class _ChatScreenState extends State<ChatScreen>
 
   /// Animate the transcript open or closed.
   void _settleReveal(bool open) {
+    if (open) {
+      _briefPending = false;
+      if (_briefPlaying) unawaited(_voiceService.stopPlayback());
+    }
     if (!open && !_voiceMode) {
       FocusScope.of(context).unfocus();
       setState(() => _voiceMode = true);
@@ -1095,7 +1379,9 @@ class _ChatScreenState extends State<ChatScreen>
         statusText = 'RELEASE TO CANCEL';
         statusColor = HudTheme.danger;
       } else {
-        statusText = 'LISTENING · SLIDE UP TO CANCEL';
+        statusText = voiceState == VoiceState.listening
+            ? 'LISTENING · SLIDE UP TO CANCEL'
+            : 'STARTING MIC…';
         statusColor = HudTheme.cyan;
       }
     } else if (voiceState != VoiceState.speaking &&
@@ -1150,7 +1436,7 @@ class _ChatScreenState extends State<ChatScreen>
               _suit.forward();
             }
           },
-          icon: const Icon(Icons.shield_outlined)),
+          icon: const CustomPaint(size: Size(26, 29), painter: HelmetGlyph())),
     ];
     return SafeArea(
         top: false,
@@ -1166,8 +1452,8 @@ class _ChatScreenState extends State<ChatScreen>
                   builder: (context, _) {
                     final b = _boot.value * 8.78;
                     Widget slot(int i) {
-                      final u = b - 5.94 - i * .56;
-                      final fly = ease((u - .24) / .32);
+                      final u = b - 5.94 - i * .46;
+                      final fly = ease((u - .18) / .28);
                       return Positioned(
                           left: box.maxWidth * (.5 + (i - 2) * .2 * fly) - 24,
                           top: -h / 2 + (h / 2 + 42) * fly - 24,
@@ -1178,6 +1464,13 @@ class _ChatScreenState extends State<ChatScreen>
                                   height: 48,
                                   decoration: BoxDecoration(
                                       shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                            color: amber.withValues(
+                                                alpha: .35 * (1 - fly)),
+                                            blurRadius: 13,
+                                            spreadRadius: 3),
+                                      ],
                                       color: Colors.black87,
                                       border: Border.all(
                                           color: amber.withValues(
@@ -1201,6 +1494,35 @@ class _ChatScreenState extends State<ChatScreen>
                                       size: Size(double.infinity, 100),
                                       painter: Rail()))),
                           for (int i = 0; i < 5; i++) slot(i),
+                          if (b >= 8.24 && !_boot.isCompleted)
+                            Positioned(
+                              left: box.maxWidth / 2 -
+                                  24 +
+                                  (box.maxWidth / 2 - 28) *
+                                      ease((b - 8.45) / .33),
+                              top: -h / 2 -
+                                  24 -
+                                  (h / 2 + 28) * ease((b - 8.45) / .33),
+                              child: Transform.scale(
+                                scale: ease((b - 8.24) / .14) *
+                                    (3 - 2 * ease((b - 8.45) / .33)),
+                                child: Container(
+                                  width: 48,
+                                  height: 48,
+                                  decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: amber),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                            color: Color(0x55ff9419),
+                                            blurRadius: 10)
+                                      ],
+                                      color: Colors.black87),
+                                  child: const Icon(Icons.settings_outlined,
+                                      color: amber),
+                                ),
+                              ),
+                            ),
                           if (_boot.isCompleted)
                             Positioned(
                                 left: 8,
@@ -1274,8 +1596,10 @@ class _ChatScreenState extends State<ChatScreen>
             Expanded(
               child: TextField(
                 controller: _inputCtl,
-                textInputAction: TextInputAction.send,
-                onSubmitted: (_) => _sendMessage(),
+                minLines: 1,
+                maxLines: 5,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
                 style:
                     const TextStyle(color: HudTheme.textPrimary, fontSize: 14),
                 decoration: const InputDecoration(

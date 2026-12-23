@@ -17,7 +17,8 @@ class Amber extends CustomPainter {
   final Phase state;
   final ValueNotifier<double> level;
 
-  Amber(this.clock, this.suit, this.state, this.level)
+  final bool demo;
+  Amber(this.clock, this.suit, this.state, this.level, {this.demo = false})
       : super(repaint: Listenable.merge([clock, suit]));
   @override
   bool shouldRepaint(Amber old) => true;
@@ -29,6 +30,17 @@ class Amber extends CustomPainter {
     c.translate(size.width / 2, size.height / 2);
     c.scale(size.shortestSide / 1000);
     final k = ease(suit.value);
+    if (k > 0) {
+      c.drawCircle(
+          Offset.zero,
+          495,
+          Paint()
+            ..shader = RadialGradient(colors: [
+              holo.withValues(alpha: .15 * k),
+              Colors.transparent
+            ]).createShader(const Rect.fromLTRB(-495, -495, 495, 495)));
+      if (k >= .12) return;
+    }
     final energy = level.value;
     final thinking = state == Phase.thinking;
     final tone = state == Phase.error
@@ -56,6 +68,16 @@ class Amber extends CustomPainter {
     final scale = ease((b - .48) / .79) + .085 * exp(-pow((b - 1.14) / .22, 2));
     c.scale(scale);
     glow(540, .14);
+    // A second shell catches light as the core speaks.
+    for (int i = 0; i < 3; i++) {
+      final radius = 325.0 + 4 * i + 5 * sin(t + i) + energy * 15;
+      c.drawArc(
+          Rect.fromCircle(center: Offset.zero, radius: radius),
+          t * (i.isEven ? .22 : -.26) + i * 2,
+          4.8,
+          false,
+          pen(.16 + energy * .31, 1.7));
+    }
     final count = size.width < 120 ? 64 : 192;
     final rows = size.width < 120 ? 6 : 16;
     for (int j = 0; j < 2; j++) {
@@ -94,6 +116,25 @@ class Amber extends CustomPainter {
           (1 - k) *
           (state == Phase.interrupted ? .72 : 1));
       glow(186, .28);
+      if (size.shortestSide > 120) {
+        final intensity = state == Phase.listening ? .18 : .07;
+        for (int j = 0; j < 3; j++) {
+          final wave = (t * .5 + j / 3) % 1;
+          final radius = 122 + 186 * wave;
+          final path = Path();
+          for (int i = 0; i <= 128; i++) {
+            final a = tau * i / 128;
+            final r = radius + (4 + 28 * energy) * sin(a * 6 + t * 3);
+            final point = Offset.fromDirection(a, r);
+            if (i == 0) {
+              path.moveTo(point.dx, point.dy);
+            } else {
+              path.lineTo(point.dx, point.dy);
+            }
+          }
+          c.drawPath(path, pen((intensity + .5 * energy) * sin(pi * wave), 3));
+        }
+      }
       for (int i = 0; i < 64; i++) {
         final a = tau * i / 64 + t * .15;
         c.drawArc(Rect.fromCircle(center: Offset.zero, radius: 192), a, .078,
@@ -141,6 +182,30 @@ class Amber extends CustomPainter {
       c.restore();
     }
     if (b > 2.48 && b < 6.04) word(c, b);
+    if (demo && t > 9.2 && t < 14.1) {
+      final now = DateTime.now();
+      final time = t < 11.6;
+      final phase = time ? t - 9.2 : t - 11.6;
+      final opacity = ease(phase * 3) * ease((2.4 - phase) * 3);
+      c.drawCircle(Offset.zero, 230,
+          Paint()..color = Colors.black.withValues(alpha: .86 * opacity));
+      c.drawArc(Rect.fromCircle(center: Offset.zero, radius: 230), -pi / 2,
+          tau * opacity, false, pen(.75 * opacity, 3));
+      final date = TextPainter(
+          text: TextSpan(
+              text: time
+                  ? '${now.hour.toString().padLeft(2, "0")}:${now.minute.toString().padLeft(2, "0")}'
+                  : '${now.day} / ${now.month} / ${now.year}',
+              style: TextStyle(
+                  fontSize: time ? 105 : 52,
+                  letterSpacing: 3,
+                  fontWeight: FontWeight.w300,
+                  color: Colors.white.withValues(alpha: opacity))),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      date.paint(c, Offset(-date.width / 2, -date.height / 2));
+      date.dispose();
+    }
   }
 
   void word(Canvas c, double t) {
@@ -181,7 +246,10 @@ class Amber extends CustomPainter {
   }
 }
 
-// Stacked, tapered polygon rings. Sort the individual facets in camera space.
+// Armour panels are projected from a shared coordinate system centred on the
+// emitter. Rear panels are rendered first to keep the silhouette during rotation.
+const holo = Color(0xff36dfff);
+
 class ArmorLayer extends CustomPainter {
   final AnimationController suit;
   final double yaw, zoom;
@@ -190,158 +258,631 @@ class ArmorLayer extends CustomPainter {
   bool shouldRepaint(ArmorLayer old) => old.yaw != yaw || old.zoom != zoom;
   @override
   void paint(Canvas c, Size size) {
-    final k = ease(suit.value);
-    if (k == 0) return;
+    final t = suit.value;
+    if (t == 0) return;
+    c.save();
     c.translate(size.width / 2, size.height / 2);
-    c.scale(size.shortestSide * zoom / 550);
-    c.translate(0, 250);
-    final a = yaw, ca = cos(a), sa = sin(a);
-    final faces = <(double, List<Offset>)>[];
-    (Offset, double) project(double x, double y, double z) {
-      final d = z * ca - x * sa;
-      return (Offset(x * ca + z * sa, y - d * .04) * (1400 / (1400 - d)), d);
+    c.scale(size.width / 320 * zoom);
+    c.translate(0, 43);
+    final ca = cos(yaw), sa = sin(yaw);
+    Offset project(double x, double y, double z) {
+      // The faceplate is long and the waist tapers under the breastplate.
+      final head = ease((-y - 70) / 30);
+      final waist = ease(y / 85);
+      x *= .75 + .11 * head - .10 * waist;
+      y = y < -70
+          ? -70 + (y + 70) * 1.25
+          : y > 0
+              ? y * .74
+              : y;
+      z *= .86;
+      final depth = z * ca - x * sa;
+      return Offset(x * ca + z * sa, y) * (950 / (950 - depth));
     }
 
-    void plate(double side, List<List<double>> rings, {int n = 12}) {
-      var last = <(Offset, double)>[];
-      for (final r in rings) {
-        final row = List.generate(n, (i) {
-          final q = (i + .5) * tau / n;
-          return project(side * r[0] + r[2] * sin(q),
-              r[1] + (r.length > 5 ? r[5] * cos(q) : 0), r[3] * cos(q) + r[4]);
-        });
-        if (last.isNotEmpty) {
-          for (int i = 0; i < n; i++) {
-            final j = (i + 1) % n;
-            final vs = [last[i], last[j], row[j], row[i]];
-            final path = vs.map((v) => v.$1).toList();
-            faces.add((vs.fold<double>(0, (s, v) => s + v.$2) / 4, path));
-          }
+    final parts = <(double, Path, double, bool)>[];
+    void panel(double side, List<double> xyz,
+        {double light = .55, bool close = true}) {
+      final path = Path();
+      double depth = 0;
+      for (int i = 0; i < xyz.length; i += 3) {
+        final x = xyz[i] * side, y = xyz[i + 1], z = xyz[i + 2];
+        final p = project(x, y, z);
+        depth += z * ca - x * sa;
+        if (i == 0) {
+          path.moveTo(p.dx, p.dy);
+        } else {
+          path.lineTo(p.dx, p.dy);
         }
-        last = row;
       }
+      if (close) path.close();
+      parts.add((depth * 3 / xyz.length, path, light, close));
     }
 
-    plate(
-        0,
-        [
-          [0, -436, 20, 26, 0],
-          [0, -422, 43, 42, 0],
-          [0, -385, 49, 49, 2],
-          [0, -355, 40, 46, 6],
-          [0, -333, 24, 30, 15],
-          [0, -330, 18, 20, 14]
-        ],
-        n: 10);
-    plate(0, [
-      [0, -352, 31, 29, 0],
-      [0, -303, 39, 33, 0],
-      [0, -293, 60, 42, 0]
-    ]);
-    plate(0, [
-      [0, -315, 56, 45, 0],
-      [0, -292, 114, 57, 0],
-      [0, -247, 124, 73, 3],
-      [0, -208, 103, 59, 0, 18],
-      [0, -196, 85, 47, 0, 18]
-    ]);
-    for (int j = 0; j < 5; j++) {
-      final y = -198 + j * 27.0;
-      plate(0, [
-        [0, y, 92 - j * 4, 53, 0, 17],
-        [0, y + 19, 84 - j * 4, 51, 1, 17],
-        [0, y + 34, 73 - j * 3, 45, 0, 16]
-      ]);
-    }
     for (final s in [-1.0, 1.0]) {
-      plate(s, [
-        [105, -303, 12, 26, 0],
-        [123, -288, 39, 47, 0],
-        [135, -250, 45, 57, 0],
-        [136, -232, 39, 48, 0]
-      ]);
-      plate(s, [
-        [133, -240, 30, 34, 0],
-        [141, -201, 35, 43, 0],
-        [148, -162, 27, 34, 0],
-        [150, -151, 22, 26, 0]
-      ]);
-      for (int j = 0; j < 3; j++) {
-        final y = -264 + j * 24.0;
-        plate(
+      // Rear shell, ribs and collar
+      for (final z in [-1.0, 1.0]) {
+        panel(
             s,
             [
-              [54, y, 45, 14, 48],
-              [53, y + 11, 49, 17, 54],
-              [52, y + 20, 40, 15, 48]
+              0,
+              -78,
+              -48 * z,
+              57,
+              -61,
+              -40 * z,
+              102,
+              -46,
+              -28 * z,
+              90,
+              31,
+              -38 * z,
+              50,
+              81,
+              -44 * z,
+              0,
+              84,
+              -46 * z
             ],
-            n: 8);
+            light: .28);
+        panel(s, [
+          0,
+          -98,
+          28 * z,
+          34,
+          -103,
+          18 * z,
+          48,
+          -70,
+          10 * z,
+          25,
+          -55,
+          43 * z,
+          0,
+          -57,
+          45 * z
+        ]);
+        for (int j = 0; j < 4; j++) {
+          final y = 16.0 + j * 16;
+          panel(
+              s,
+              [
+                35,
+                y,
+                56 * z,
+                94,
+                y - 27,
+                28 * z,
+                82,
+                y - 2,
+                31 * z,
+                48,
+                y + 23,
+                42 * z,
+                31,
+                y + 15,
+                53 * z
+              ],
+              light: .35);
+        }
       }
-      plate(
+      panel(
           s,
           [
-            [26, -408, 12, 10, 27],
-            [31, -390, 15, 11, 32],
-            [28, -358, 11, 9, 33],
-            [19, -339, 8, 6, 29]
+            116,
+            -20,
+            15,
+            160,
+            0,
+            13,
+            156,
+            53,
+            6,
+            134,
+            76,
+            18,
+            114,
+            62,
+            29,
+            107,
+            8,
+            32
           ],
-          n: 6);
-    }
-    faces.sort((x, y) => x.$1.compareTo(y.$1));
-    c.save();
-    final scan = -465 + 440 * k;
-    c.clipRect(Rect.fromLTRB(-400, -480, 400, scan));
-    // One depth-ordered mesh for both the plates and their luminous seams.
-    final points = <Offset>[];
-    final colors = <Color>[];
-    final indices = <int>[];
-    void quad(Offset a, Offset b, Offset d, Offset e, Color color) {
-      final n = points.length;
-      points.addAll([a, b, d, e]);
-      colors.addAll([color, color, color, color]);
-      indices.addAll([n, n + 1, n + 2, n, n + 2, n + 3]);
-    }
-
-    for (final f in faces) {
-      final vs = f.$2;
-      final left = vs[1] - vs[0], right = vs[3] - vs[0];
-      final cross = left.dx * right.dy - left.dy * right.dx;
-      if (cross <= 0) continue;
-      final light = (.36 + f.$1 / 520 + cross / 11000).clamp(.08, 1.0);
-      quad(vs[0], vs[1], vs[2], vs[3],
-          Color.lerp(const Color(0xff100804), const Color(0xff673207), light)!);
-      final edge =
-          Color.lerp(const Color(0xffa14508), const Color(0xffffbd5e), light)!;
+          light: .25);
+      // Segmented shoulder cup and arm
+      panel(s, [
+        77,
+        -54,
+        -31,
+        105,
+        -58,
+        -41,
+        151,
+        -41,
+        -29,
+        169,
+        -7,
+        0,
+        148,
+        0,
+        42,
+        108,
+        -20,
+        47,
+        85,
+        -38,
+        39
+      ]);
+      panel(s, [
+        84,
+        -54,
+        28,
+        110,
+        -65,
+        13,
+        148,
+        -54,
+        11,
+        169,
+        -27,
+        14,
+        179,
+        8,
+        0,
+        160,
+        13,
+        28,
+        129,
+        -9,
+        41,
+        98,
+        -17,
+        37
+      ]);
+      panel(
+          s,
+          [
+            103,
+            -51,
+            37,
+            114,
+            -59,
+            29,
+            142,
+            -49,
+            26,
+            155,
+            -33,
+            30,
+            132,
+            -33,
+            44
+          ],
+          light: .75);
+      panel(s,
+          [155, -27, 27, 165, 4, 26, 144, 0, 37, 127, -20, 44, 132, -29, 43]);
+      for (int i = 0; i < 3; i++) {
+        final y = i * 19.0;
+        panel(
+            s,
+            [
+              109,
+              y - 16,
+              32,
+              132,
+              y - 11,
+              41,
+              158,
+              y + 12,
+              20,
+              151,
+              y + 28,
+              22,
+              132,
+              y + 9,
+              42,
+              111,
+              y + 5,
+              34
+            ],
+            light: .34);
+      }
+      // Sternum, layered breastplate and neck
+      panel(s, [
+        0,
+        -56,
+        48,
+        38,
+        -61,
+        43,
+        77,
+        -72,
+        19,
+        110,
+        -53,
+        34,
+        92,
+        -17,
+        55,
+        54,
+        -2,
+        68,
+        0,
+        -13,
+        67
+      ]);
+      panel(
+          s,
+          [
+            0,
+            -45,
+            68,
+            42,
+            -45,
+            66,
+            58,
+            -60,
+            53,
+            93,
+            -56,
+            42,
+            107,
+            -37,
+            38,
+            76,
+            -2,
+            68,
+            43,
+            17,
+            70,
+            0,
+            25,
+            68
+          ],
+          light: .74);
+      panel(s, [
+        0,
+        29,
+        69,
+        64,
+        12,
+        66,
+        92,
+        -9,
+        48,
+        63,
+        42,
+        53,
+        38,
+        77,
+        52,
+        0,
+        75,
+        52
+      ]);
+      panel(s, [0, -42, 72, 35, -42, 71, 55, -6, 72, 33, 40, 71, 0, 40, 72],
+          light: .8);
+      panel(s, [
+        38,
+        -76,
+        38,
+        53,
+        -84,
+        24,
+        93,
+        -64,
+        24,
+        66,
+        -64,
+        42,
+        43,
+        -45,
+        57,
+        17,
+        -47,
+        56
+      ]);
+      for (int j = 0; j < 3; j++) {
+        final y = -86.0 + j * 10;
+        panel(s, [
+          0,
+          y,
+          48,
+          26,
+          y - 5,
+          47,
+          35,
+          y - 13,
+          32,
+          37,
+          y - 5,
+          33,
+          27,
+          y + 3,
+          49,
+          0,
+          y + 7,
+          49
+        ]);
+      }
+      // Crown, temple, sculpted cheek, chin and brow
+      panel(s, [
+        0,
+        -168,
+        -24,
+        32,
+        -159,
+        -25,
+        48,
+        -133,
+        -7,
+        42,
+        -92,
+        -13,
+        24,
+        -76,
+        -28,
+        0,
+        -79,
+        -39
+      ]);
+      panel(s, [
+        0,
+        -169,
+        18,
+        26,
+        -164,
+        20,
+        43,
+        -151,
+        11,
+        49,
+        -114,
+        9,
+        40,
+        -90,
+        17,
+        18,
+        -70,
+        32,
+        0,
+        -70,
+        43
+      ]);
+      panel(s,
+          [0, -168, 24, 24, -164, 25, 35, -154, 34, 29, -122, 44, 0, -116, 52],
+          light: .76);
+      panel(s, [0, -162, 38, 19, -159, 37, 13, -143, 47, 0, -143, 48]);
+      panel(s, [0, -143, 49, 12, -143, 48, 7, -123, 52, 0, -120, 53]);
+      panel(s, [
+        33,
+        -153,
+        33,
+        43,
+        -144,
+        21,
+        44,
+        -117,
+        26,
+        38,
+        -102,
+        36,
+        30,
+        -116,
+        47
+      ]);
+      panel(
+          s,
+          [
+            0,
+            -115,
+            55,
+            38,
+            -117,
+            40,
+            32,
+            -100,
+            42,
+            22,
+            -87,
+            43,
+            15,
+            -82,
+            49,
+            0,
+            -81,
+            52
+          ],
+          light: .75);
+      panel(s, [
+        38,
+        -109,
+        37,
+        45,
+        -116,
+        21,
+        39,
+        -90,
+        23,
+        24,
+        -74,
+        34,
+        19,
+        -82,
+        46,
+        28,
+        -91,
+        42
+      ]);
+      panel(s, [0, -89, 54, 16, -89, 50, 23, -81, 45, 16, -71, 46, 0, -70, 49],
+          light: .82);
+      panel(s, [0, -85, 56, 12, -85, 53, 16, -81, 50, 0, -81, 55]);
+      panel(s, [0, -78, 53, 15, -78, 51, 11, -73, 51, 0, -73, 52]);
       for (int j = 0; j < 4; j++) {
-        final p = vs[j], q = vs[(j + 1) % 4], d = q - p;
-        if (d.distanceSquared < .01) continue;
-        final normal = Offset(-d.dy, d.dx) * (.83 / d.distance);
-        quad(p - normal, q - normal, q + normal, p + normal, edge);
+        final y = -119.0 + j * 8;
+        panel(s, [46, y, 16, 49, y, -7, 47, y + 6, -8, 45, y + 6, 15],
+            light: .45);
       }
     }
-    final mesh = ui.Vertices(ui.VertexMode.triangles, points,
-        colors: colors, indices: indices);
-    c.drawVertices(mesh, BlendMode.dst, Paint()..color = Colors.white);
-    mesh.dispose();
-    if (ca > .2) {
-      final p = project(0, -245, 77).$1;
-      c.drawCircle(
-          p,
-          52,
+    parts.sort((a, b) => a.$1.compareTo(b.$1));
+    final rise = ease((t - .08) / .92);
+    final front = project(0, 0, 78);
+    final radius = 20 + 260 * rise;
+    c.save();
+    c.clipPath(Path()..addOval(Rect.fromCircle(center: front, radius: radius)));
+    c.clipRect(Rect.fromLTRB(-210, -26 - 195 * rise, 210, 95));
+    for (final part in parts) {
+      final v = (part.$3 * (.71 + part.$1 / 195)).clamp(.08, .99);
+      if (part.$4) {
+        c.drawPath(part.$2,
+            Paint()..color = const Color(0xff00151d).withValues(alpha: .86));
+      }
+      c.drawPath(
+          part.$2,
           Paint()
-            ..shader = const RadialGradient(
-                    colors: [Colors.white, amber, Colors.transparent])
-                .createShader(Rect.fromCircle(center: p, radius: 52)));
-      c.drawCircle(p, 17, Paint()..color = Colors.white);
-      for (final s in [-1.0, 1.0]) {
-        c.drawLine(
-            project(s * 6, -380, 52).$1,
-            project(s * 32, -385, 42).$1,
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = .83
+            ..color = holo.withValues(alpha: v));
+    }
+    if (ca > .14) {
+      final seam = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .55
+        ..color = holo.withValues(alpha: .52);
+      for (final side in [-1.0, 1.0]) {
+        void trace(List<double> points, double z) {
+          final path = Path();
+          for (int i = 0; i < points.length; i += 2) {
+            final p = project(side * points[i], points[i + 1], z);
+            if (i == 0) {
+              path.moveTo(p.dx, p.dy);
+            } else {
+              path.lineTo(p.dx, p.dy);
+            }
+          }
+          c.drawPath(path, seam);
+        }
+
+        trace([0, -139, 12, -139, 19, -155, 27, -153, 32, -124, 37, -121], 47);
+        trace([35, -112, 32, -105, 27, -101, 22, -92, 18, -89, 12, -94, 0, -94],
+            47);
+        trace([40, -113, 36, -102, 31, -94, 26, -81, 20, -76, 15, -73], 36);
+        trace([42, -78, 29, -68, 22, -54, 0, -54], 50);
+        trace([92, -57, 75, -58, 64, -50, 59, -35, 49, -35, 36, -43], 64);
+        trace([105, -41, 89, -38, 78, -25, 59, -2, 45, 17, 32, 42, 0, 42], 70);
+        trace([110, -19, 100, -22, 88, -9, 75, 12, 64, 38, 53, 70], 55);
+        for (int j = 0; j < 3; j++) {
+          final x = 92.0 + j * 7;
+          trace([x, 0, x - 17, 28, x - 22, 65], 48);
+          final y = -45.0 + 10 * j;
+          trace([112, y, 135, y + 1, 151, y + 10, 164, y + 26], 42);
+        }
+        trace(
+            [53, -72, 67, -69, 74, -57, 115, -52, 123, -59, 141, -54, 149, -41],
+            34);
+        trace([
+          104,
+          -41,
+          113,
+          -39,
+          137,
+          -15,
+          141,
+          -5,
+          135,
+          3,
+          122,
+          -2,
+          101,
+          -23,
+          104,
+          -41
+        ], 50);
+        for (final stud in [
+          (44.0, -64.0),
+          (27.0, -59.0),
+          (112.0, -32.0),
+          (123.0, -20.0),
+          (134.0, -9.0)
+        ]) {
+          final p = project(side * stud.$1, stud.$2, 51);
+          c.drawCircle(p, 2.4, seam);
+          c.drawCircle(p, .9, seam);
+        }
+      }
+      for (final side in [-1.0, 1.0]) {
+        final a = project(side * 5, -115, 56), b = project(side * 33, -119, 43);
+        final eye = Path()
+          ..moveTo(a.dx, a.dy)
+          ..lineTo(b.dx, b.dy)
+          ..lineTo(b.dx, b.dy + 4)
+          ..lineTo(a.dx, a.dy + 2)
+          ..close();
+        c.drawPath(
+            eye,
             Paint()
-              ..color = Colors.white
-              ..strokeWidth = 5);
+              ..color = holo
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
+        c.drawPath(eye, Paint()..color = const Color(0xff69ebfa));
       }
     }
+    c.restore();
+    // The emitter is mounted on the breastplate. The rear shell is solid.
+    if (ca <= .14) {
+      c.restore();
+      return;
+    }
+    final p = front;
+    c.translate(p.dx, p.dy);
+    c.scale(ca * .87 * ease(t * 6), .87 * ease(t * 6));
+    c.drawCircle(
+        Offset.zero,
+        67,
+        Paint()
+          ..shader = const RadialGradient(
+                  colors: [Color(0xbb00ceff), Color(0x000078cc)])
+              .createShader(const Rect.fromLTRB(-67, -67, 67, 67)));
+    c.drawCircle(Offset.zero, 41, Paint()..color = const Color(0xff021923));
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = holo;
+    for (final r in [18.0, 22.0, 28.0, 40.0, 43.0]) {
+      c.drawCircle(Offset.zero, r, pen..strokeWidth = .8);
+    }
+    for (int i = 0; i < 48; i++) {
+      c.drawArc(
+          Rect.fromCircle(center: Offset.zero, radius: 34),
+          -pi / 2 + i * tau / 48,
+          .103,
+          false,
+          pen
+            ..strokeWidth = 6
+            ..color = (i / 48 <= t ? holo : const Color(0xff12475b)));
+    }
+    final core = Path()
+      ..moveTo(-14, -8)
+      ..lineTo(14, -8)
+      ..lineTo(0, 15)
+      ..close();
+    c.drawPath(
+        core,
+        Paint()
+          ..color = holo
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+    for (int ring = 0; ring < 3; ring++) {
+      c.drawCircle(
+          Offset.zero,
+          3.0 + ring * 2,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = .9
+            ..color = Colors.white);
+    }
+    c.drawPath(
+        core,
+        pen
+          ..strokeWidth = 1.8
+          ..color = Colors.white);
     c.restore();
   }
 }
@@ -349,25 +890,58 @@ class ArmorLayer extends CustomPainter {
 class ScanLayer extends CustomPainter {
   final AnimationController clock, suit;
   final double zoom;
-  ScanLayer(this.clock, this.suit, this.zoom) : super(repaint: clock);
+  ScanLayer(this.clock, this.suit, this.zoom)
+      : super(repaint: Listenable.merge([clock, suit]));
   @override
   bool shouldRepaint(ScanLayer old) => old.zoom != zoom;
   @override
   void paint(Canvas c, Size size) {
-    final k = ease(suit.value);
+    final k = suit.value;
     if (k == 0) return;
+    final t = (clock.lastElapsedDuration?.inMilliseconds ?? 0) / 1000;
     c.save();
     c.translate(size.width / 2, size.height / 2);
-    c.scale(size.shortestSide * zoom / 550);
-    c.translate(0, 250);
-    final t = (clock.lastElapsedDuration?.inMilliseconds ?? 0) / 1000;
-    final y = k < 1 ? -465 + 440 * k : -250 + 185 * sin(t * 1.6);
-    c.drawLine(
-        Offset(-215, y),
-        Offset(215, y),
+    c.scale(size.width / 320);
+    final ink = Paint()
+      ..color = holo.withValues(alpha: .38 * k)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .65;
+    final dots = <Offset>[];
+    for (int i = 0; i < 400; i++) {
+      final x = sin(i * 13.12 + t * .14) * 175;
+      final y =
+          147 + sin(i * 5 + t) * 5 + sin(x / 38 + t) * 3 + cos(i * 67) * 3;
+      dots.add(Offset(x, y));
+    }
+    c.drawPoints(
+        ui.PointMode.points,
+        dots,
         Paint()
-          ..color = amber
-          ..strokeWidth = 1);
+          ..color = holo.withValues(alpha: .36 * k)
+          ..strokeWidth = 1.2);
+    c.drawLine(const Offset(-118, 120), const Offset(-31, 64), ink);
+    c.drawLine(const Offset(-118, 120), const Offset(-67, 51), ink);
+    c.translate(0, 11);
+    const box = Rect.fromLTWH(-121, 109, 242, 26);
+    c.drawRect(box, Paint()..color = const Color(0xee001820));
+    c.drawRect(box, ink);
+    c.drawLine(const Offset(-120, 134), Offset(-120 + 240 * k, 134),
+        ink..strokeWidth = 1.5);
+    for (final align in [false, true]) {
+      final title = TextPainter(
+          text: TextSpan(
+              text: align ? '${(100 * k).toStringAsFixed(1)}%' : 'POWER LEVEL',
+              style: const TextStyle(
+                  color: Color(0xffacfcff),
+                  fontSize: 13,
+                  letterSpacing: 1.5,
+                  fontWeight: FontWeight.w500)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      title.paint(
+          c, Offset(align ? 110 - title.width : -110, 122 - title.height / 2));
+      title.dispose();
+    }
     c.restore();
   }
 }
@@ -409,6 +983,66 @@ class Rail extends CustomPainter {
     for (int i = 1; i < 5; i++) {
       c.drawLine(Offset(w * i / 5, 19), Offset(w * i / 5, 62),
           Paint()..color = const Color(0x26ff9d2e));
+    }
+  }
+}
+
+// The dock and its enlarged boot glyph share the same helmet outline.
+class HelmetGlyph extends CustomPainter {
+  const HelmetGlyph();
+  @override
+  bool shouldRepaint(HelmetGlyph old) => false;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.translate(size.width / 2, 0);
+    canvas.scale(size.width / 32, size.height / 36);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.15
+      ..strokeJoin = StrokeJoin.round
+      ..color = amber;
+    for (final side in [1.0, -1.0]) {
+      canvas.save();
+      canvas.scale(side, 1);
+      canvas.drawPath(
+          Path()
+            ..moveTo(0, 1)
+            ..lineTo(6, 1)
+            ..lineTo(11, 4)
+            ..lineTo(13, 10)
+            ..lineTo(13, 20)
+            ..lineTo(10, 28)
+            ..lineTo(6, 34)
+            ..lineTo(0, 34),
+          line);
+      canvas.drawPath(
+          Path()
+            ..moveTo(0, 8)
+            ..lineTo(4, 8)
+            ..lineTo(6, 1)
+            ..moveTo(0, 16)
+            ..lineTo(3, 15)
+            ..lineTo(3, 8)
+            ..moveTo(11, 5)
+            ..lineTo(10, 14)
+            ..lineTo(12, 17)
+            ..lineTo(8, 23)
+            ..lineTo(6, 29)
+            ..lineTo(4, 26)
+            ..lineTo(0, 26)
+            ..moveTo(0, 29)
+            ..lineTo(4, 29)
+            ..lineTo(6, 33),
+          line);
+      canvas.drawPath(
+          Path()
+            ..moveTo(1, 17)
+            ..lineTo(11, 15)
+            ..lineTo(9, 18.5)
+            ..lineTo(2, 19.2)
+            ..close(),
+          Paint()..color = const Color(0xffffda8c));
+      canvas.restore();
     }
   }
 }

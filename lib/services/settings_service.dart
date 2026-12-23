@@ -94,6 +94,46 @@ class SettingsService {
     return _prefs ??= await SharedPreferences.getInstance();
   }
 
+  Future<void> recordActivity(DateTime now) async {
+    await (await _getPrefs())
+        .setInt('lastActiveMs', now.millisecondsSinceEpoch);
+  }
+
+  Future<String?> launchBrief(DateTime now, {bool replay = false}) async {
+    final prefs = await _getPrefs();
+    final last = prefs.getInt('lastActiveMs');
+    await recordActivity(now);
+    if (!replay &&
+        last != null &&
+        now.millisecondsSinceEpoch - last <
+            const Duration(hours: 6).inMilliseconds) {
+      return null;
+    }
+    if (!await getSpeakReplies() || await getVolume() == 0) return null;
+    final address = (await getAddress()).trim();
+    final name = address.isEmpty ? '' : ', $address';
+    final time = '${now.hour}:${now.minute.toString().padLeft(2, '0')}';
+    final greeting = now.hour < 12
+        ? 'Good morning'
+        : now.hour < 17
+            ? 'Good afternoon'
+            : 'Good evening';
+    return switch (await getSttLanguage()) {
+      'ta-IN' =>
+        'வணக்கம்$name. நான் ஜார்விஸ். இப்போது மணி $time. மைக்கை அழுத்திப் பிடித்துப் பேசுங்கள். உங்கள் விருப்பங்களைப் பதிவேற்றியுள்ளேன்.',
+      'ml-IN' =>
+        'നമസ്കാരം$name. ഞാൻ ജാർവിസ്. ഇപ്പോൾ സമയം $time. മൈക്ക് അമർത്തിപ്പിടിച്ച് സംസാരിക്കൂ. നിങ്ങളുടെ ക്രമീകരണങ്ങൾ തയ്യാറായി.',
+      _ =>
+        "$greeting$name. I'm Jarvis, your personal assistant. It's $time. I can check your calendar, look up the latest news, and talk you through the weather before you head out. Your preferences are loaded.",
+    };
+  }
+
+  Future<String> systemsLine() async => switch (await getSttLanguage()) {
+        'ta-IN' => 'அனைத்து அமைப்புகளும் தயார். நாம் தொடங்கலாம்.',
+        'ml-IN' => 'എല്ലാ സംവിധാനങ്ങളും തയ്യാറാണ്. നമുക്ക് തുടങ്ങാം.',
+        _ => 'All systems are online and ready when you are.'
+      };
+
   Future<double> getVolume() async =>
       ((await _getPrefs()).getDouble('voiceGain') ?? 1.0).clamp(0.0, 2.0);
   Future<void> setVolume(double v) async {
@@ -139,7 +179,7 @@ class SettingsService {
         : 'Use the preferred name “$name” sparingly.';
     final base = (await getSystemPrompt()).replaceFirst(
         'Address the operator as "Sir" with refined respect.', '');
-    return '$base\nCurrent user preferences override default forms of address. $preference Reply in natural conversational $lang unless a translation is requested. Use native script, short spoken clauses and natural pauses. Avoid repetitive greetings. Never claim to have operated a device unless an action succeeded.';
+    return '$base\nCurrent user preferences override default forms of address. $preference Reply in natural conversational $lang unless a translation is requested. Use native script, short spoken clauses and natural pauses. In Tamil and Malayalam, use everyday spoken phrasing with familiar vocabulary, not literary or newsreader language. Write numbers and abbreviations as spoken when practical. Avoid repetitive greetings. Never claim to have operated a device unless an action succeeded.';
   }
 
   Future<String> _providerSlot() async {
@@ -179,7 +219,10 @@ class SettingsService {
 
   Future<String> getFishVoiceId() async {
     final prefs = await _getPrefs();
-    return prefs.getString(_prefFishVoiceId) ?? kDefaultFishVoiceId;
+    final id = prefs.getString(_prefFishVoiceId)?.trim() ?? '';
+    return id.isEmpty || id == '05b36da8574341d0803391491850db20'
+        ? kDefaultFishVoiceId
+        : id;
   }
 
   Future<void> setFishVoiceId(String id) async {
@@ -191,11 +234,16 @@ class SettingsService {
   Future<double> getSpeechSpeed() async {
     final prefs = await _getPrefs();
     final stored = prefs.getDouble(_prefSpeechSpeed) ?? kDefaultSpeechSpeed;
+    // Older installations saved the former default when editing other settings.
+    if (stored == .92 && !prefs.containsKey('paceSelected')) {
+      return kDefaultSpeechSpeed;
+    }
     return stored.clamp(kMinSpeechSpeed, kMaxSpeechSpeed);
   }
 
   Future<void> setSpeechSpeed(double speed) async {
     final prefs = await _getPrefs();
+    await prefs.setBool('paceSelected', true);
     await prefs.setDouble(
       _prefSpeechSpeed,
       speed.clamp(kMinSpeechSpeed, kMaxSpeechSpeed),

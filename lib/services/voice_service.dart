@@ -228,7 +228,30 @@ class VoiceService {
 
   // ── STT Listening State ─────────────────────────────────────
   bool _isHolding = false;
-  bool _isListeningCancelled = false;
+  Timer? _retry, _startup;
+  int _session = 0, _failures = 0;
+  Completer<void>? _finalResult;
+  Future<bool>? _initializing;
+
+  void _invalidateSession() {
+    _session++;
+    _retry?.cancel();
+    _startup?.cancel();
+    _finishResult();
+    _onPartialTranscript = null;
+  }
+
+  void _finishResult() {
+    final pending = _finalResult;
+    if (pending != null && !pending.isCompleted) pending.complete();
+  }
+
+  void _ready() {
+    if (!_isHolding || _disposed) return;
+    _startup?.cancel();
+    setState(VoiceState.listening);
+  }
+
   bool _isSttInitialized = false;
   String _accumulatedTranscript = '';
   String _activePartialTranscript = '';
@@ -357,17 +380,19 @@ class VoiceService {
       _isSttInitialized = await _speechRecognizer.initialize(
         onError: (SpeechRecognitionError error) {
           debugPrint('[VoiceService] STT error: ${error.errorMsg}');
-          if (_isHolding && !_isListeningCancelled) {
+          if (error.errorMsg.contains('permission') ||
+              error.errorMsg.contains('language')) {
+            _unavailable(
+                'Check microphone permission and the selected speech language.');
+          } else {
             _restartListening();
           }
         },
         onStatus: (status) {
           debugPrint('[VoiceService] STT status: $status');
-          if (status == 'notListening' &&
-              _isHolding &&
-              !_isListeningCancelled) {
-            _restartListening();
-          }
+          if (status == 'listening') _ready();
+          if (status == 'done') _finishResult();
+          if (status == 'notListening' || status == 'done') _restartListening();
         },
       );
       return _isSttInitialized;
@@ -383,30 +408,37 @@ class VoiceService {
   Future<bool> startListening({
     void Function(String transcript)? onPartial,
   }) async {
+    if (_disposed || _isHolding) return false;
+    _invalidateSession();
+    final session = _session;
+    _failures = 0;
     _isHolding = true;
-    _isListeningCancelled = false;
     _accumulatedTranscript = '';
     _activePartialTranscript = '';
     _onPartialTranscript = onPartial;
 
-    // Barge-in: interrupt any previous playback cleanly without setting _isListeningCancelled
-    await stopPlayback();
-
-    // Connection warm-up: pre-warm Fish connection while user is speaking
+    if (_state != VoiceState.idle) await stopPlayback();
+    if (!_isHolding || session != _session) return false;
     _warmupFishConnection();
-
-    final ok = await initSpeech();
+    final ok = await (_initializing ??=
+        initSpeech().whenComplete(() => _initializing = null));
+    if (!_isHolding || session != _session) return false;
     if (!ok) {
-      _isHolding = false;
-      onNotice?.call('Speech recognition unavailable on this device.');
+      _unavailable(
+          'Speech recognition unavailable. Check microphone permission.');
       return false;
     }
-
-    if (!_isHolding || _isListeningCancelled) return false;
-
-    setState(VoiceState.listening);
     await _startRecognizerSession();
-    return true;
+    return _isHolding;
+  }
+
+  void _unavailable(String reason) {
+    if (!_isHolding) return;
+    _startup?.cancel();
+    _retry?.cancel();
+    setState(VoiceState.idle);
+    onNotice?.call(reason);
+    _isHolding = false;
   }
 
   void _warmupFishConnection() {
@@ -418,21 +450,32 @@ class VoiceService {
   }
 
   Future<void> _startRecognizerSession() async {
-    if (!_isHolding || _isListeningCancelled) return;
-
+    if (!_isHolding) return;
+    final session = ++_session;
+    _finalResult = Completer<void>();
     final lang = await _settingsService.getSttLanguage();
     final preferOffline = await _settingsService.getPreferOfflineRecognition();
 
     try {
-      if (!_isHolding || _isListeningCancelled) return;
+      if (!_isHolding || _session != session) return;
+      _startup = Timer(const Duration(seconds: 2), () {
+        if (_session == session && _isHolding) _restartListening();
+      });
       await _speechRecognizer.listen(
         onResult: (result) {
+          if (session != _session || _disposed) return;
           String text = '';
           try {
             text = (result as dynamic).recognizedWords?.toString() ?? '';
           } catch (_) {
             text = result?.toString() ?? '';
           }
+          try {
+            if (result.finalResult == true) _finishResult();
+          } catch (_) {/* String-only recognizers. */}
+          if (text.trim().isEmpty) return;
+          _ready();
+          _failures = 0;
           _activePartialTranscript = text;
           final full = _combineTranscripts(
               _accumulatedTranscript, _activePartialTranscript);
@@ -447,22 +490,29 @@ class VoiceService {
           partialResults: true,
         ),
       );
-    } catch (e) {
-      debugPrint('[VoiceService] STT listen error: $e');
+      if (session == _session && _speechRecognizer.isListening) _ready();
+    } catch (_) {
+      if (session == _session) _restartListening();
     }
   }
 
+  // Android can report error, notListening and done for the same utterance.
   void _restartListening() {
-    if (!_isHolding || _isListeningCancelled) return;
-    if (_activePartialTranscript.trim().isNotEmpty) {
-      _accumulatedTranscript = _combineTranscripts(
-          _accumulatedTranscript, _activePartialTranscript.trim());
-      _activePartialTranscript = '';
-    }
-    Timer(const Duration(milliseconds: 150), () {
-      if (_isHolding && !_isListeningCancelled) {
-        _startRecognizerSession();
+    if (!_isHolding || _retry?.isActive == true) return;
+    _startup?.cancel();
+    final session = _session;
+    setState(VoiceState.idle);
+    _retry = Timer(Duration(milliseconds: 150 + 120 * _failures), () async {
+      if (!_isHolding || session != _session) return;
+      if (_activePartialTranscript.trim().isNotEmpty) {
+        _accumulatedTranscript = _combineTranscripts(
+            _accumulatedTranscript, _activePartialTranscript.trim());
+        _activePartialTranscript = '';
+      } else if (++_failures > 4) {
+        _unavailable('Could not hear speech. Release and hold the mic again.');
+        return;
       }
+      await _startRecognizerSession();
     });
   }
 
@@ -483,10 +533,17 @@ class VoiceService {
   /// Called when the user releases the mic button to finalize speech.
   Future<String> stopListening() async {
     _isHolding = false;
+    _startup?.cancel();
+    _retry?.cancel();
+    final session = _session;
     try {
       await _speechRecognizer.stop();
+      await _finalResult?.future
+          .timeout(const Duration(milliseconds: 650), onTimeout: () {});
     } catch (_) {}
 
+    if (session != _session) return '';
+    _invalidateSession();
     final finalTranscript = _combineTranscripts(
       _accumulatedTranscript,
       _activePartialTranscript,
@@ -507,7 +564,7 @@ class VoiceService {
   /// Called when the user slides finger away to cancel the voice input.
   Future<void> cancelListening() async {
     _isHolding = false;
-    _isListeningCancelled = true;
+    _invalidateSession();
     _accumulatedTranscript = '';
     _activePartialTranscript = '';
     try {
@@ -645,6 +702,7 @@ class VoiceService {
   Future<void> speakChunks(
     Stream<String> textStream, {
     bool? overrideSpeakReplies,
+    bool phoneOnly = false,
   }) async {
     final before = _playbackGeneration;
     final speakAllowed =
@@ -657,15 +715,14 @@ class VoiceService {
     setState(VoiceState.thinking);
 
     _locale = await _settingsService.getSttLanguage();
-    final regional = _locale.startsWith('ta') || _locale.startsWith('ml');
     _pcmPlayer.gain = await _settingsService.getVolume();
-    final fishKey = regional ? '' : await _settingsService.getFishApiKey();
+    final fishKey = phoneOnly ? '' : await _settingsService.getFishApiKey();
     final voiceId = await _settingsService.getFishVoiceId();
     final fishModel = await _settingsService.getFishModel();
     final speechSpeed = await _settingsService.getSpeechSpeed();
     _pace = speechSpeed;
     final fallbackAllowed =
-        regional || await _settingsService.getFallbackToPhoneVoice();
+        phoneOnly || await _settingsService.getFallbackToPhoneVoice();
     final isCapReached = await _settingsService.isFishDailyCapReached();
 
     // Preferred route: stream text into Fish's live socket and play the PCM
@@ -940,8 +997,7 @@ class VoiceService {
         return;
       }
       await _flutterTts.setLanguage(lang);
-      await _flutterTts
-          .setPitch(0.92); // Slightly lower pitch for Jarvis persona
+      await _flutterTts.setPitch(lang.startsWith('en') ? .92 : 1.0);
       await _flutterTts.setSpeechRate(.5 * _pace);
       if (native is DefaultNativeTts && Platform.isAndroid) {
         final dir = await Directory.systemTemp.createTemp('jarvis-speech-');
@@ -1069,7 +1125,7 @@ class VoiceService {
   void dispose() {
     _disposed = true;
     _isHolding = false;
-    _isListeningCancelled = true;
+    _invalidateSession();
     if (_isSttInitialized) unawaited(_speechRecognizer.cancel());
     unawaited(stopPlayback().whenComplete(() {
       _pcmPlayer.dispose();

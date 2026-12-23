@@ -1,49 +1,181 @@
-# J.A.R.V.I.S. Mobile
+<div align="center">
 
-> **Companion app of the J.A.R.V.I.S. desktop app:** [https://github.com/projecthellhound/JARVIS](https://github.com/projecthellhound/JARVIS)  
-> While the desktop J.A.R.V.I.S. system is a comprehensive autonomous OSINT toolkit and intelligence engine, this mobile application is a lightweight conversational chat companion designed for tactical mobility with zero OSINT or world-telemetry capabilities.
+# Jarvis
+
+### An open-source voice assistant for Android
+
+[![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
+[![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
+[![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
+[![Version](https://img.shields.io/badge/Version-1.1.0-fe7d37)](pubspec.yaml)
+[![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
+<br>
+[![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
+
+**“At your service.”**
+
+Ask a question, hear an explanation, and open the sources if you want to read further. Jarvis is the Android companion to [J.A.R.V.I.S. Desktop](https://github.com/projecthellhound/JARVIS). It connects directly to the services you choose.
+
+**[⚡ Install Jarvis](#installation) · [🔑 Connect Keys](#connect-your-keys) · [🏗️ Build from Source](#build-from-source)**
+
+[What's New](#whats-new) • [Architecture](#architecture) • [Voice & Touch](#voice-and-touch) • [Models](#model-setup) • [Privacy](#privacy) • [Legal](#legal-disclaimer)
+
+**Owned & developed by Project Hellhound**
+
+</div>
 
 ---
 
-## Install Amber
+<div align="center">
 
-Download [jarvis.apk](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest/download/jarvis.apk) from GitHub Releases. Use the universal package if you are unsure which CPU your phone has. To share it, open Downloads, select the APK and tap Share. An ADB installation alone does not put a copy in Downloads.
+## Follow Our Social Accounts
+
+[![Join our Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/f67Mzsp5a)
+[![Follow Project Hellhound on GitHub](https://img.shields.io/badge/GitHub-Follow_Us-0969da?style=for-the-badge&logo=github&logoColor=white)](https://github.com/projecthellhound)
+
+</div>
+
+---
+
+## What's New
+
+**`main` contains the latest source.** The [v1.1.0 release](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.1.0) predates these changes. [Build from source](#build-from-source) to use them now.
+
+- The blue launcher icon sits on a black background. The Android app name is **Jarvis**.
+- The spoken briefing starts during boot. When Jarvis announces system readiness, the cyan armour assembles around the front reactor. Touching a control ends the automatic sequence.
+- Pull the core down for a multiline composer. Drag it up to return to voice. The microphone waits briefly for final words after release.
+- English, Tamil and Malayalam share the configured Fish Audio voice. Android speech is available as a fallback. Pronunciation varies by voice and language.
+
+## Try a command
+
+| Say or type | What happens |
+| --- | --- |
+| “Search the web for why the sky is blue” | Jarvis explains the search excerpts aloud and shows links to the original results. |
+| “Weather in Coimbatore” | Hear current conditions, apparent temperature, the expected high and rain outlook. “Weather here” asks before using approximate location. |
+| “Wikipedia Chennai” | Read or listen to an article introduction and open the source. |
+| “My agenda tomorrow” | Read visible Android calendars after granting access. Agenda speech uses the phone’s speech engine. |
+| “Add event Team lunch” | Review the suggested title, set the time and save it in Calendar. |
+| “Navigate to Kochi” | Open directions in Maps or a browser. |
+| “Open calculator” | Launch a supported Android app. Clock and phone settings also work. |
+
+Search answers depend on the available excerpts. Check the linked sources for context. The power level is part of the hologram animation.
+
+---
+
+## Architecture
+
+Direct Bring-Your-Own-Key (BYOK) client with no intermediary backend. Token streaming, phrase chunking, and live PCM playback overlap in parallel while one core state drives the UI.
+
+```mermaid
+flowchart TD
+    U["Operator · Android"] -->|"Hold to talk / Text"| V["VoiceService & STT"]
+    V -->|"Query + History"| M["NvidiaApiService (SSE)"]
+    M -->|"Visible Tokens"| UI["Transcript & Live Captions"]
+    M -->|"Phrase Chunks"| FS["FishAudioStreamService (Live WSS)"]
+    FS -->|"24 kHz PCM"| P["PcmPlayer (SoLoud)"]
+    FS -. "Socket refused" .-> FR["Fish REST / Android TTS Fallback"]
+    FR --> P
+    P -->|"RMS Energy"| C["Amber Core & Hologram"]
+    V -. "Mic Level / Barge-in" .-> C
+    classDef dark fill:#17191d,stroke:#9ca3af,color:#f9fafb
+    classDef amber fill:#92400e,stroke:#ff9d2e,color:#fff
+    classDef light fill:#f3f4f6,stroke:#6b7280,color:#111827
+    class U,UI,P dark
+    class M,FS,C amber
+    class V,FR light
+```
+
+Only direct commands from the user can launch Android activities. Model replies and search results do not trigger device actions.
+
+---
+
+## Installation
+
+Download **[jarvis.apk](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest/download/jarvis.apk)** from [GitHub Releases](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest). Use the universal package if you are unsure which CPU architecture your phone uses. Per-ABI builds (`jarvis-arm64-v8a.apk`, `jarvis-armeabi-v7a.apk`, `jarvis-x86_64.apk`) are smaller.
+
+To share a downloaded APK, open **Downloads**, select the APK and tap **Share**. An `adb install` alone does not place a copy in Downloads.
 
 ### Connect your keys
 
-1. Open Settings using the gear in the upper right. Select your hosted model provider. NVIDIA is the default.
-2. Enter your own provider API key and [Fish Audio key](https://fish.audio/app/developers). Both fields save automatically. No voice ID, system prompt or model tuning is required for the default setup.
-3. Allow microphone access when prompted. Hold the mic to speak, release to send or slide up to cancel. Hold again during playback to interrupt.
+1. Open **Settings** using the gear icon in the upper right and pick your hosted model provider (**NVIDIA NIM** is the default).
+2. Use the key buttons to open your provider dashboard and [Fish Audio](https://fish.audio/app/developers/api-keys/). Paste one key from each service into Settings. Both save automatically. Provider charges and usage limits may apply.
+3. Grant microphone permission when prompted. Hold the mic button to speak, release to send, or slide up to cancel. Hold again during playback to interrupt.
 
-NVIDIA automatic routing uses Lightning and can retry Ultra. Refresh in the model picker sends up to two small test prompts to your account. Only candidates that return chat text appear. Other presets require provider access to the preset model. Custom endpoints require a compatible HTTPS URL and model ID. Provider availability, quotas and charges vary.
-
-### Voice and touch
-
-- Tap the core or drag down for the transcript. The keyboard button docks it above the text field. Drag the docked core sideways to move it or up to return to voice.
-- Choose English, Tamil or Malayalam under Speech & Address. English uses Fish. Tamil and Malayalam require Android speech recognition and text-to-speech support for the selected language. Preview voice uses the current settings and may consume Fish credits.
-- PCM playback starts at 100% gain. Use the volume slider to boost quiet speech up to 200%. Peak limiting reduces clipping. The control does not change Android media volume.
-- Say “Call me Alex” or edit Call me in Settings. Clear the field to skip honorifics.
-- Tap the shield for the armour hologram. Drag to rotate and pinch to zoom. Tap the title to replay startup.
-- Direct commands “open calculator”, “open clock” and “open phone settings” launch Android activities when available. Model output cannot launch apps.
-
-### Privacy
-
-Keys are stored with Flutter Secure Storage. The selected provider receives the conversation and persona. Fish receives speech text for English synthesis. Android speech services may process audio online. History and preferences remain in app storage. Sharing the signed APK does not include app data.
-
-### Build
-
-Configure the release signer in a local, untracked `android/key.properties`. A build without it uses a debug signer and should stay local.
+<details>
+<summary><strong>Install via ADB</strong></summary>
 
 ```sh
-./build_apk.sh
-./build_apk.sh --split
+adb install -r dist/jarvis.apk
 ```
+
+</details>
+
+<details id="build-from-source">
+<summary><strong>Build from source</strong></summary>
+
+Requires **Flutter 3.24+** (Dart 3.5+) and the Android SDK. Configure your release keystore in a local, untracked `android/key.properties`. Builds without `android/key.properties` fall back to the Android debug key and should only be used locally.
+
+```sh
+./build_apk.sh            # dist/jarvis.apk       — universal APK
+./build_apk.sh --split    # dist/jarvis-<abi>.apk — per-ABI APKs
+```
+
+</details>
+
+---
+
+## Voice and Touch
+
+| Control | Action |
+| --- | --- |
+| Microphone | Hold until **Listening** appears. Release to send or slide up to cancel. Holding again interrupts playback. |
+| Core | Drag down to type, sideways to reposition the docked core, or up to return to voice. |
+| Keyboard | Compose up to five visible lines and send with the arrow. |
+| Helmet at bottom right | Open the armour, drag to rotate, pinch to zoom and tap to dismiss. The reactor is visible only from the front. |
+| Jarvis title | Replay the introduction. Enable spoken replies and raise the volume to hear it. |
+| Gear at top right | Choose a language, provider, voice, speaking rate and preferred name. |
+
+Say “Call me Alex” or “Switch to Tamil” to change preferences. PCM gain starts at 100% and can reach 200%. Android media volume is separate. Voice previews and briefings can use Fish Audio credits.
+
+---
+
+## Model Setup
+
+Each hosted provider has a separate key in secure storage. To get started with NVIDIA, open the [NVIDIA key dashboard](https://build.nvidia.com/settings/keys).
+
+| Provider | Default Model | Notes |
+| --- | --- | --- |
+| **NVIDIA NIM (free)** | `nvidia/nemotron-3.5-lightning-30b-a3b` | **Auto** routing uses Lightning and automatically falls back to Ultra (`nvidia/nemotron-3-ultra-550b-a55b`) on timeout/failure. |
+| **OpenAI** | `gpt-4o-mini` | Standard OpenAI chat completions. |
+| **Groq (free tier)** | `llama-3.3-70b-versatile` | Fast hosted inference. |
+| **OpenRouter** | `meta-llama/llama-3.3-70b-instruct` | Multi-model routing. |
+| **DeepSeek** | `deepseek-chat` | DeepSeek API v1. |
+| **Mistral** | `mistral-small-latest` | Mistral API v1. |
+| **Together AI** | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | Together inference endpoint. |
+| **Ollama (local network)** | `llama3.2` | Requires a reachable endpoint. Android release builds block cleartext HTTP. |
+| **Custom OpenAI-compatible** | Operator-specified | Supply any compatible base URL and model ID. |
+
+- **Model picker and speed test** — Refreshing models under NVIDIA probes candidate chat models with up to two short prompts and lists only responsive chat models. Use **Model speed test** in Settings to benchmark TTFT, TTFS, and tokens/sec.
+- **Provider availability** — Access, rate limits, quotas, and any usage charges depend on your selected provider account.
+
+---
+
+## Privacy
+
+- Jarvis stores credentials through `flutter_secure_storage`. Chat history and preferences use local app storage. Sharing the APK does not transfer your data.
+- Chat requests include the system prompt and recent history. Fish Audio receives text for speech. Android speech recognition and phone speech engines may use the network depending on device settings.
+- Web queries go to Bing and, for news, Google News. The selected model receives the search question and excerpts for summarization. Wikipedia lookups use Wikimedia services.
+- Weather uses [Open-Meteo](https://open-meteo.com/). Local weather and location lookups ask before sharing approximate coordinates. Directions and map queries use Google Maps.
+- Agenda results stay out of chat history, model requests and Fish Audio. Android asks for read permission on the first agenda request. New events are saved by the user in Calendar.
+
+---
 
 ## Legal Disclaimer
 
-J.A.R.V.I.S. Mobile is intended for authorized research, educational exploration, and personal assistance only.
+Jarvis is intended for authorized research, educational exploration, and personal assistance only.
 
-By using this application you agree that:
+By using this application you agree to the following terms.
+
 - You will use this tool responsibly and in accordance with all applicable laws and regulations.
 - You are solely responsible for how you use this tool and any prompts or content processed through it.
 - The authors and Project Hellhound accept no liability for misuse.
@@ -53,12 +185,22 @@ By using this application you agree that:
 
 ---
 
-## Third-Party Notices & Dependencies
-
-For third-party software licenses and API terms, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
----
-
 ## License
 
 This project is licensed under the [GNU General Public License v3 (GPLv3)](LICENSE).
+
+---
+
+## Owned & Developed By
+
+<div align="center">
+
+**Jarvis is owned and developed by Project Hellhound.**
+
+[![Visit Hellhound](https://img.shields.io/badge/Visit-Hellhound-cb1628?style=for-the-badge)](https://hellhound.triopsecurity.com)
+
+</div>
+
+---
+
+<p align="center"><a href="#jarvis">↑ Back to top</a></p>

@@ -58,7 +58,7 @@ const List<ChatProvider> kChatProviders = [
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     defaultModel: kDefaultFastModel,
     extraFields: kDefaultExtraFields,
-    keyUrl: 'https://build.nvidia.com/explore/discover',
+    keyUrl: 'https://build.nvidia.com/settings/keys',
   ),
   ChatProvider(
     id: 'openai',
@@ -326,7 +326,7 @@ int findSafetyFlushBoundary(String buffer) {
 
 // ── Fish Audio Defaults ──────────────────────────────────────
 /// Default Fish Audio reference voice ID matching desktop JARVIS.
-const String kDefaultFishVoiceId = '05b36da8574341d0803391491850db20';
+const String kDefaultFishVoiceId = '29c31f6e158c4c8f84c14f9f3d8ba008';
 
 /// Default Fish Audio model matching desktop JARVIS.
 const String kDefaultFishModel = 's2.1-pro-free';
@@ -336,11 +336,8 @@ const String kDefaultFishBaseUrl = 'https://api.fish.audio/v1/tts';
 
 /// Speech rate passed to Fish Audio as `prosody.speed`.
 ///
-/// Slightly under 1.0. J.A.R.V.I.S. is unhurried — the delivery should sound
-/// considered rather than rushed. Measured on the stock voice, a line that runs
-/// 2.95s at 1.0 takes 3.45s at 0.85, so this is an audible but not sluggish
-/// difference. Operators can override it in Settings.
-const double kDefaultSpeechSpeed = 0.92;
+/// Calibrated with the current Fish voice for a conversational briefing.
+const double kDefaultSpeechSpeed = 0.97;
 
 /// Bounds for the Settings slider; outside this the voice stops sounding human.
 const double kMinSpeechSpeed = 0.70;

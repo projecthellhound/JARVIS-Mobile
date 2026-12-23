@@ -225,6 +225,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  Future<void> _openKeyPage(String url) async {
+    try {
+      if (await launchUrl(Uri.parse(url),
+          mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (_) {}
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not open $url')));
+    }
+  }
+
   Future<void> _saveSettings() async {
     if (!_ready) return;
     await widget.settingsService.setBaseUrl(_baseUrlCtl.text);
@@ -623,28 +636,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'Choose a hosted provider and enter both keys. Changes save automatically.',
               style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
           const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Stored securely in Android Keystore',
-                style: TextStyle(color: HudTheme.textMuted, fontSize: 11),
-              ),
-              if (providerById(_provider).keyUrl.isNotEmpty)
-                TextButton(
-                  onPressed: () {
-                    final url = providerById(_provider).keyUrl;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Get a key from: $url')),
-                    );
-                  },
-                  child: Text(
-                    'Get a key (${Uri.parse(providerById(_provider).keyUrl).host})',
-                    style: const TextStyle(color: HudTheme.cyan, fontSize: 11),
-                  ),
-                ),
-            ],
-          ),
+          Wrap(spacing: 10, children: [
+            if (providerById(_provider).keyUrl.isNotEmpty)
+              TextButton.icon(
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  onPressed: () => _openKeyPage(providerById(_provider).keyUrl),
+                  label: Text(
+                      'Get ${providerById(_provider).label.split(" (").first} key')),
+            TextButton.icon(
+                icon: const Icon(Icons.open_in_new, size: 16),
+                onPressed: () =>
+                    _openKeyPage('https://fish.audio/app/developers/api-keys/'),
+                label: const Text('Get Fish Audio key')),
+          ]),
           const SizedBox(height: 12),
 
           // The endpoint is the app's job, not the operator's: a preset already
@@ -754,7 +758,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 }
               }),
           const Text(
-              'English uses Fish Audio. Tamil and Malayalam use the installed Android speech voices.',
+              'Fish Audio uses your voice ID for all three languages. Preview Tamil and Malayalam to check pronunciation.',
               style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
           if (widget.preview != null)
             TextButton.icon(
@@ -966,30 +970,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 24),
 
           // Section: Voice Configuration
-          _buildSectionHeader('VOICE CONFIGURATION'),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          const ExpansionTile(
+            title: Text('Tools and example commands'),
             children: [
-              const Text(
-                'Stored securely in Android Keystore',
-                style: TextStyle(color: HudTheme.textMuted, fontSize: 11),
-              ),
-              TextButton(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                          'Get free key from: https://fish.audio/app/developers'),
-                    ),
-                  );
-                },
-                child: const Text(
-                  'Get free key (fish.audio)',
-                  style: TextStyle(color: HudTheme.cyan, fontSize: 11),
-                ),
-              ),
+              ListTile(
+                  title: Text('Weather in Coimbatore · Weather here'),
+                  subtitle: Text(
+                      'Current conditions from Open-Meteo. Local weather asks before sharing approximate location.')),
+              ListTile(
+                  title: Text('My agenda today · Add event Team lunch'),
+                  subtitle: Text(
+                      'Agenda stays on your phone. Review dates and save new events in Calendar.')),
+              ListTile(
+                  title: Text(
+                      'Search the web for train times · Wikipedia Chennai'),
+                  subtitle: Text(
+                      'Jarvis speaks a summary and shows the sources. Tap a source to read more.')),
+              ListTile(
+                  title: Text('Navigate to Kochi · Where am I?'),
+                  subtitle: Text('Open directions or a map in Google Maps.')),
             ],
           ),
+          _buildSectionHeader('VOICE CONFIGURATION'),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -1000,7 +1002,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (_) => _saveSettings(),
                   decoration: const InputDecoration(
                     labelText: 'Voice ID',
-                    helperText: 'Desktop: 05b36da8574341d0803391491850db20',
+                    helperText: 'Blank uses the JARVIS voice',
                   ),
                 ),
               ),
