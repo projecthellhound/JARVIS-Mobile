@@ -50,7 +50,7 @@ class _StudioSettingsState extends State<StudioSettings> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(active
             ? 'VoiceStudio selected. Use Preview to check playback.'
-            : 'Fish Audio selected.')));
+            : 'Fish Audio Pro (paid) selected.')));
   }
 
   @override
@@ -58,7 +58,8 @@ class _StudioSettingsState extends State<StudioSettings> {
           tilePadding: EdgeInsets.zero,
           leading: const Icon(Icons.graphic_eq),
           title: const Text('Speech provider'),
-          subtitle: Text(active ? 'VoiceStudio · This phone' : 'Fish Audio'),
+          subtitle: Text(
+              active ? 'VoiceStudio · This phone' : 'Fish Audio Pro (paid)'),
           children: [
             const Text(
                 'In VoiceStudio, start Phone speech API with a saved voice. Keep it running. Paste the new token each time you restart the server. Jarvis connects only to this phone.'),
@@ -86,7 +87,7 @@ class _StudioSettingsState extends State<StudioSettings> {
               if (active)
                 TextButton(
                     onPressed: () => save(false),
-                    child: const Text('Use Fish Audio'))
+                    child: const Text('Use Fish Audio Pro (paid)'))
             ])
           ]);
 }

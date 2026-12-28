@@ -92,7 +92,7 @@ To share a downloaded APK, open **Downloads**, select the APK and tap **Share**.
 ### Connect your keys
 
 1. Review the optional permissions or select **Continue to Jarvis** to decide later. Open **Settings** using the gear icon in the upper right and pick your hosted model provider (**NVIDIA NIM** is the default).
-2. Add your model key. For speech, add a [Fish Audio key](https://fish.audio/app/developers/api-keys/) or select **Settings → Speech provider → VoiceStudio**. In [VoiceStudio](https://github.com/debpalash/VoiceStudio/blob/main/docs/mobile.md), start Phone speech API with your chosen voice. Keep the server active and enter its port and current token in Jarvis. The token changes on restart. Local speech is experimental.
+2. Add your model key. Chat works without Fish. Only enter a [Fish API key](https://fish.audio/app/developers/api-keys/) if you have [paid API access](https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits). Fish Audio Pro (`s2.1-pro`) uses credits for spoken replies, previews and briefings. Re-enter your key to opt in after upgrading from the free model. For experimental local speech, select **Settings → Speech provider → VoiceStudio**. In [VoiceStudio](https://github.com/debpalash/VoiceStudio/blob/main/docs/mobile.md), start Phone speech API with your chosen voice. Keep the server active and enter its port and current token in Jarvis. The token changes on restart. Local speech is experimental.
 3. Grant microphone permission when prompted. Hold the mic button to speak, release to send, or slide up to cancel. Hold again during playback to interrupt.
 
 <details>

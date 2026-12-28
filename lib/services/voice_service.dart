@@ -714,9 +714,10 @@ class VoiceService {
     // something to depend on without a way back.
     if (currentGen != _playbackGeneration) return;
     if (fishKey.trim().isEmpty || isCapReached) {
-      onNotice?.call(isCapReached
-          ? 'Jarvis voice limit reached. Replies will appear as text.'
-          : 'Add your Fish Audio key in Settings for spoken replies.');
+      if (isCapReached) {
+        onNotice
+            ?.call('Jarvis voice limit reached. Replies will appear as text.');
+      }
       setState(VoiceState.idle);
       return;
     }

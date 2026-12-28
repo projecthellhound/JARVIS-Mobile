@@ -609,8 +609,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             enableSuggestions: false,
             onChanged: widget.settingsService.setFishApiKey,
             decoration: InputDecoration(
-              labelText: 'Fish Audio API Key',
-              hintText: 'Enter Fish Audio key for neural voice...',
+              labelText: 'Fish Audio Pro key (optional)',
+              hintText: 'Paid API key',
               suffixIcon: IconButton(
                 icon: Icon(
                   _obscureFishKey ? Icons.visibility_off : Icons.visibility,
@@ -624,7 +624,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-              'Choose a hosted provider and enter both keys. Changes save automatically.',
+              'Your model key enables chat. Only enter a Fish key if you have paid API access. Speech and previews use credits.',
               style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
           const SizedBox(height: 6),
           Wrap(spacing: 10, children: [
@@ -638,7 +638,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: const Icon(Icons.open_in_new, size: 16),
                 onPressed: () =>
                     _openKeyPage('https://fish.audio/app/developers/api-keys/'),
-                label: const Text('Get Fish Audio key')),
+                label: const Text('Get paid Fish API key')),
           ]),
           const SizedBox(height: 12),
 
@@ -749,7 +749,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 }
               }),
           const Text(
-              'Fish Audio uses your voice ID for all three languages. Preview Tamil and Malayalam to check pronunciation.',
+              'Fish Audio Pro uses your voice ID for all three languages. Preview Tamil and Malayalam to check pronunciation.',
               style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
           if (widget.preview != null)
             TextButton.icon(
@@ -758,6 +758,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : () async {
                         setState(() => _previewing = true);
                         try {
+                          final port =
+                              await widget.settingsService.studioPort();
+                          if (!mounted || !context.mounted) return;
+                          if (port == null &&
+                              _fishApiKeyCtl.text.trim().isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'Set up a speech provider to preview a voice. Fish Audio Pro requires paid API access.')),
+                            );
+                            return;
+                          }
                           await widget.preview!(switch (_sttLangCtl.text) {
                             'ta-IN' =>
                               'வணக்கம். உங்களுக்கு என்ன உதவி வேண்டும்?',
@@ -1004,7 +1016,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (_) => _saveSettings(),
                   decoration: const InputDecoration(
                     labelText: 'Model',
-                    helperText: 'Desktop: s2.1-pro-free',
+                    helperText: 'Paid · s2.1-pro',
                   ),
                 ),
               ),

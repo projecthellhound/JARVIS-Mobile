@@ -73,7 +73,8 @@ class ChatMessage {
 
 class SettingsService {
   static const String _keyApiKey = 'nvidia_api_key';
-  static const String _keyFishApiKey = 'fish_audio_api_key';
+  // A key entered for the retired free tier must never activate paid speech.
+  static const String _keyFishApiKey = 'fish_audio_pro_api_key';
   static const String _prefProvider = 'provider_type';
   static const String _prefBaseUrl = 'base_url';
   static const String _prefModel = 'selected_model';
@@ -244,7 +245,12 @@ class SettingsService {
   }
 
   Future<void> setFishApiKey(String key) async {
-    await _secureStorage.write(key: _keyFishApiKey, value: key.trim());
+    if (key.trim().isEmpty) {
+      await _secureStorage.delete(key: _keyFishApiKey);
+    } else {
+      await _secureStorage.write(key: _keyFishApiKey, value: key.trim());
+    }
+    await _secureStorage.delete(key: 'fish_audio_api_key');
   }
 
   // ── Voice & Speech Preferences ─────────────────────────────
@@ -284,7 +290,10 @@ class SettingsService {
 
   Future<String> getFishModel() async {
     final prefs = await _getPrefs();
-    return prefs.getString(_prefFishModel) ?? kDefaultFishModel;
+    final model = prefs.getString(_prefFishModel)?.trim() ?? '';
+    return model.isEmpty || model == 's2.1-pro-free'
+        ? kDefaultFishModel
+        : model;
   }
 
   Future<void> setFishModel(String model) async {

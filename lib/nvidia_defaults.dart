@@ -329,7 +329,7 @@ int findSafetyFlushBoundary(String buffer) {
 const String kDefaultFishVoiceId = '29c31f6e158c4c8f84c14f9f3d8ba008';
 
 /// Default Fish Audio model matching desktop JARVIS.
-const String kDefaultFishModel = 's2.1-pro-free';
+const String kDefaultFishModel = 's2.1-pro';
 
 /// Fish Audio REST TTS endpoint.
 const String kDefaultFishBaseUrl = 'https://api.fish.audio/v1/tts';
