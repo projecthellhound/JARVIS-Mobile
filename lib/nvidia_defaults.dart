@@ -337,7 +337,7 @@ const String kDefaultFishBaseUrl = 'https://api.fish.audio/v1/tts';
 /// Speech rate passed to Fish Audio as `prosody.speed`.
 ///
 /// Calibrated with the current Fish voice for a conversational briefing.
-const double kDefaultSpeechSpeed = 0.97;
+const double kDefaultSpeechSpeed = 1.12;
 
 /// Bounds for the Settings slider; outside this the voice stops sounding human.
 const double kMinSpeechSpeed = 0.70;

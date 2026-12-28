@@ -222,6 +222,31 @@ class SettingsService {
 
   // ── Fish Audio API Key ─────────────────────────────────────
 
+  Future<String> speechProvider() async =>
+      (await _getPrefs()).getString('speechProvider') ?? 'offline';
+  Future<void> setSpeechProvider(String value) async {
+    if (!{'offline', 'eleven', 'fish', 'studio'}.contains(value)) {
+      throw ArgumentError.value(value);
+    }
+    await (await _getPrefs()).setString('speechProvider', value);
+  }
+
+  Future<String> elevenKey() async =>
+      await _secureStorage.read(key: 'eleven_key') ?? '';
+  Future<void> setElevenKey(String value) async {
+    if (value.trim().isEmpty) {
+      await _secureStorage.delete(key: 'eleven_key');
+    } else {
+      await _secureStorage.write(key: 'eleven_key', value: value.trim());
+    }
+  }
+
+  Future<String> elevenVoice() async =>
+      (await _getPrefs()).getString('elevenVoice') ?? '';
+  Future<void> setElevenVoice(String value) async {
+    await (await _getPrefs()).setString('elevenVoice', value.trim());
+  }
+
   Future<int?> studioPort() async => (await _getPrefs()).getInt('studioPort');
   Future<String> studioToken() async =>
       await _secureStorage.read(key: 'studioToken') ?? '';
@@ -273,7 +298,8 @@ class SettingsService {
     final prefs = await _getPrefs();
     final stored = prefs.getDouble(_prefSpeechSpeed) ?? kDefaultSpeechSpeed;
     // Older installations saved the former default when editing other settings.
-    if (stored == .92 && !prefs.containsKey('paceSelected')) {
+    if ((stored == .92 || stored == .97) &&
+        !prefs.containsKey('paceSelected')) {
       return kDefaultSpeechSpeed;
     }
     return stored.clamp(kMinSpeechSpeed, kMaxSpeechSpeed);

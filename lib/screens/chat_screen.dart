@@ -245,10 +245,6 @@ class _ChatScreenState extends State<ChatScreen>
     final intro = ++_intro;
     final turn = _turnId;
     final settings = widget.settingsService;
-    if (await settings.studioPort() == null &&
-        (await settings.getFishApiKey()).trim().isEmpty) {
-      return;
-    }
     final brief = await settings.launchBrief(DateTime.now(), replay: replay);
     if (!mounted ||
         intro != _intro ||

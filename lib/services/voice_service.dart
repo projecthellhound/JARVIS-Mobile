@@ -1,3 +1,4 @@
+import 'english_speech.dart';
 import 'studio_speech.dart';
 import 'package:http/http.dart' as http;
 import 'dart:async';
@@ -396,7 +397,7 @@ class VoiceService {
 
   http.Client? _studioClient;
   void _warmupFishConnection() async {
-    if (await _settingsService.studioPort() != null || _disposed) return;
+    if (await _settingsService.speechProvider() != 'fish' || _disposed) return;
     _settingsService.getFishApiKey().then((key) {
       if (key.trim().isNotEmpty) {
         _fishAudioService.warmup(apiKey: key.trim());
@@ -535,6 +536,9 @@ class VoiceService {
     _isPlaybackCancelled = true;
     _playbackGeneration++;
     _socket?.abort();
+    try {
+      await offlineChannel.invokeMethod<void>('stop');
+    } catch (_) {}
     // Kill the network leg too. Raising the generation only made us ignore the
     // reply; the request itself kept running, kept the connection busy, and on
     // the free tier still counted against the character cap.
@@ -652,6 +656,85 @@ class VoiceService {
     }
   }
 
+  Future<void> _readReplies(Stream<String> input, int generation,
+      String provider, String locale) async {
+    final client = http.Client();
+    _studioClient = client;
+    bool stale() =>
+        generation != _playbackGeneration || _disposed || _isPlaybackCancelled;
+    var rate = 0;
+    Future<void> feed(int hz, Uint8List pcm) async {
+      if (stale()) return;
+      if (rate != hz) {
+        if (rate != 0) {
+          _pcmPlayer.endOfSpeech();
+          await _pcmPlayer.waitUntilDone();
+        }
+        if (stale()) return;
+        if (!await _pcmPlayer.beginTurn(rate: hz)) {
+          throw StateError('Audio output unavailable');
+        }
+        rate = hz;
+      }
+      if (!stale()) await _pcmPlayer.feed(pcm);
+    }
+
+    try {
+      _pace = await _settingsService.getSpeechSpeed();
+      await for (final raw in _bufferStreamIntoSpeechChunks(input)) {
+        if (stale()) return;
+        final clean = sanitizeTextForSpeech(raw);
+        if (clean.isEmpty) continue;
+        _words.addAll(clean.split(' '));
+        final lang = speechLanguage(clean, locale);
+        if (provider == 'eleven' && lang == 'en') {
+          var heard = false;
+          try {
+            final key = await _settingsService.elevenKey();
+            final voice = await _settingsService.elevenVoice();
+            if (stale()) return;
+            await for (final pcm in elevenSpeech(client, key,
+                voice.isEmpty ? defaultElevenVoice : voice, clean, _pace)) {
+              if (stale()) return;
+              await feed(24000, pcm);
+              heard = true;
+            }
+            if (heard) continue;
+          } catch (_) {
+            if (stale()) return;
+          }
+          provider = 'offline';
+          onNotice?.call(
+              'ElevenLabs unavailable. Using offline speech. Check your key, voice ID and credits.');
+          if (heard) continue;
+        }
+        if (stale()) return;
+        final audio = await offlineChannel
+            .invokeMapMethod<String, dynamic>('synthesize', {
+          'text': clean,
+          'language': lang,
+          'speed': lang == 'en' ? _pace : _pace.clamp(.85, 1.05)
+        }).timeout(const Duration(seconds: 45));
+        if (stale()) return;
+        await feed(audio!['rate'] as int, audio['pcm'] as Uint8List);
+      }
+      if (!stale() && rate != 0) {
+        _pcmPlayer.endOfSpeech();
+        await _pcmPlayer.waitUntilDone();
+      }
+    } catch (_) {
+      if (!stale()) {
+        onNotice?.call(
+            'Offline voice unavailable. Open Settings → Speech provider to install a voice for this language.');
+        await _pcmPlayer.stop();
+      }
+    } finally {
+      client.close();
+      if (identical(client, _studioClient)) _studioClient = null;
+      if (!stale() && !_isHolding) setState(VoiceState.idle);
+    }
+  }
+
   Future<void> speakChunks(
     Stream<String> textStream, {
     bool? overrideSpeakReplies,
@@ -667,7 +750,19 @@ class VoiceService {
     setState(VoiceState.thinking);
 
     _pcmPlayer.gain = await _settingsService.getVolume();
-    final port = await _settingsService.studioPort();
+    final provider = await _settingsService.speechProvider();
+    final locale = await _settingsService.getSttLanguage();
+    if (currentGen != _playbackGeneration) return;
+    if (provider == 'offline' ||
+        provider == 'eleven' ||
+        speechLanguage('', locale) != 'en') {
+      return _readReplies(textStream, currentGen, provider, locale);
+    }
+    final port =
+        provider == 'studio' ? await _settingsService.studioPort() : null;
+    if (provider == 'studio' && port == null) {
+      return _readReplies(textStream, currentGen, 'offline', locale);
+    }
     if (currentGen != _playbackGeneration) return;
     if (port != null) {
       final client = http.Client();
@@ -714,12 +809,8 @@ class VoiceService {
     // something to depend on without a way back.
     if (currentGen != _playbackGeneration) return;
     if (fishKey.trim().isEmpty || isCapReached) {
-      if (isCapReached) {
-        onNotice
-            ?.call('Jarvis voice limit reached. Replies will appear as text.');
-      }
-      setState(VoiceState.idle);
-      return;
+      onNotice?.call('Fish Audio Pro unavailable. Using offline speech.');
+      return _readReplies(textStream, currentGen, 'offline', locale);
     }
     var remainingText = textStream;
     if (_streamingWorthTrying) {
@@ -833,8 +924,7 @@ class VoiceService {
       final audioResult = await item.audioFuture;
       if (_isPlaybackCancelled || currentGen != _playbackGeneration) break;
 
-      if (useFish &&
-          !audioResult.failed &&
+      if (!audioResult.failed &&
           audioResult.bytes != null &&
           audioResult.bytes!.isNotEmpty) {
         try {
@@ -843,6 +933,9 @@ class VoiceService {
         } catch (e) {
           debugPrint('[VoiceService] Audio playback error: $e');
         }
+      } else {
+        await _readReplies(
+            Stream.value(item.cleanText), currentGen, 'offline', locale);
       }
 
       playIndex++;

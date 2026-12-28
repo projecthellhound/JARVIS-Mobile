@@ -47,6 +47,7 @@
     <!-- Required to query activities that can process text and speech recognition, see:
          https://developer.android.com/training/package-visibility -->
     <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

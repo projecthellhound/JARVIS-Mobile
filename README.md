@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.4.0-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.5.0-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,7 +41,8 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-[Jarvis 1.4.0](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.4.0) keeps search answers and sources in chat for follow-up questions. Try local speech with VoiceStudio in Settings.
+The 1.5.0 preview on main defaults to offline speech. Choose an English voice under **Settings → Speech provider**. Tamil and Malayalam use downloaded Android voices.
+
 
 [Connect Gmail](GMAIL.md)
 
@@ -59,9 +60,13 @@ flowchart TD
     T -->|"Spoken answer"| FS
     R -->|"Chat + history"| M["NvidiaApiService (SSE)"]
     M -->|"Visible Tokens"| UI["Transcript & Live Captions"]
-    M -->|"Phrase Chunks"| FS["FishAudioStreamService (Live WSS)"]
-    FS -->|"24 kHz PCM"| P["PcmPlayer (SoLoud)"]
-    FS -. "Socket refused" .-> FR["Fish Audio REST"]
+    M -->|"Phrase Chunks"| FS["Speech provider"]
+    FS -->|"Offline"| OFF["Piper or Android voice data"]
+    OFF --> P
+    FS -->|"English"| EL["ElevenLabs or Fish Pro"]
+    EL --> P
+    P["PcmPlayer (SoLoud)"]
+    EL -. "Fish socket refused" .-> FR["Fish Audio REST"]
     FR --> P
     P -->|"RMS Energy"| C["Amber Core & Hologram"]
     V -. "Mic Level / Barge-in" .-> C
@@ -92,7 +97,7 @@ To share a downloaded APK, open **Downloads**, select the APK and tap **Share**.
 ### Connect your keys
 
 1. Review the optional permissions or select **Continue to Jarvis** to decide later. Open **Settings** using the gear icon in the upper right and pick your hosted model provider (**NVIDIA NIM** is the default).
-2. Add your model key. Chat works without Fish. Only enter a [Fish API key](https://fish.audio/app/developers/api-keys/) if you have [paid API access](https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits). Fish Audio Pro (`s2.1-pro`) uses credits for spoken replies, previews and briefings. Re-enter your key to opt in after upgrading from the free model. For experimental local speech, select **Settings → Speech provider → VoiceStudio**. In [VoiceStudio](https://github.com/debpalash/VoiceStudio/blob/main/docs/mobile.md), start Phone speech API with your chosen voice. Keep the server active and enter its port and current token in Jarvis. The token changes on restart. Local speech is experimental.
+2. Add your model key. For offline speech, use **Install Android voice data** to download English, Tamil or Malayalam. For a British English voice, tap **Download Alan** once (21 MB). No voice API key is required.
 3. Grant microphone permission when prompted. Hold the mic button to speak, release to send, or slide up to cancel. Hold again during playback to interrupt.
 
 <details>
@@ -129,7 +134,9 @@ Requires **Flutter 3.24+** (Dart 3.5+) and the Android SDK. Configure your relea
 | Jarvis title | Replay the introduction. Enable spoken replies and raise the volume to hear it. |
 | Gear at top right | Choose a language, provider, voice, speaking rate and preferred name. |
 
-Say “Call me Alex” or “Switch to Tamil” to change preferences. PCM gain starts at 100% and can reach 200%. Android media volume is separate. Voice previews and briefings can use Fish Audio credits.
+Say “Call me Alex” or “Switch to Tamil” to change preferences. PCM gain starts at 100% and can reach 200%. Android media volume is separate. For cloud English, select [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) or [Fish Audio Pro](https://fish.audio/app/developers/api-keys/). English replies, previews and briefings go to that service and use credits. Only use Fish with paid API access. VoiceStudio is available as an advanced option.
+
+Offline English uses the [Sherpa-ONNX Android runtime](https://github.com/k2-fsa/sherpa-onnx) with the optional [Piper Alan model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models). The model is downloaded separately and verified before installation. A recording cannot be imported as a Piper voice.
 
 ---
 

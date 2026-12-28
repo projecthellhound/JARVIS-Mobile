@@ -23,9 +23,11 @@ import java.util.Calendar
 import java.util.Date
 
 class MainActivity : FlutterActivity() {
+    private var offline: OfflineSpeech? = null
     private val sounds = HudSounds()
 
     override fun onDestroy() {
+        offline?.close()
         sounds.dispose()
         super.onDestroy()
     }
@@ -48,6 +50,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        offline = OfflineSpeech(this, engine.dartExecutor.binaryMessenger)
         ApkUpdates(this, engine.dartExecutor.binaryMessenger)
         gmail = GmailAccess(this, engine.dartExecutor.binaryMessenger)
         MethodChannel(engine.dartExecutor.binaryMessenger, "jarvis/launch").setMethodCallHandler { call, result ->

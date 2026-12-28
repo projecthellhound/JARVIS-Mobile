@@ -749,7 +749,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 }
               }),
           const Text(
-              'Fish Audio Pro uses your voice ID for all three languages. Preview Tamil and Malayalam to check pronunciation.',
+              'Preview the selected language. Tamil and Malayalam use offline Android voices.',
               style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
           if (widget.preview != null)
             TextButton.icon(
@@ -758,18 +758,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : () async {
                         setState(() => _previewing = true);
                         try {
-                          final port =
-                              await widget.settingsService.studioPort();
-                          if (!mounted || !context.mounted) return;
-                          if (port == null &&
-                              _fishApiKeyCtl.text.trim().isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text(
-                                      'Set up a speech provider to preview a voice. Fish Audio Pro requires paid API access.')),
-                            );
-                            return;
-                          }
                           await widget.preview!(switch (_sttLangCtl.text) {
                             'ta-IN' =>
                               'வணக்கம். உங்களுக்கு என்ன உதவி வேண்டும்?',

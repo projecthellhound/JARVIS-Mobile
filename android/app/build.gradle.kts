@@ -1,3 +1,5 @@
+import java.net.URI
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -58,6 +60,11 @@ android {
 
     buildTypes {
         release {
+            if (providers.gradleProperty("jarvisDeviceTest").orNull == "true") {
+                isMinifyEnabled = false
+                isShrinkResources = false
+            }
+            proguardFiles("voice-rules.pro")
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
@@ -79,6 +86,23 @@ flutter {
     source = "../.."
 }
 
+// Verified upstream Android runtime. Voice models are downloaded separately.
+val runtimeVersion = "1.12.20"
+val voiceRuntime = rootProject.file(".gradle/sherpa-$runtimeVersion.aar")
+val fetchRuntime = tasks.register("fetchVoiceRuntime") {
+    outputs.file(voiceRuntime)
+    doLast {
+        val source = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$runtimeVersion/sherpa-onnx-$runtimeVersion.aar"
+        val bytes = if (voiceRuntime.exists()) voiceRuntime.readBytes() else URI(source).toURL().readBytes()
+        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        check(sha == "e3905b1258b577d8d374db798618602ceaaff5805cbf9b356ab25267cd98144d")
+        if (!voiceRuntime.exists()) voiceRuntime.writeBytes(bytes)
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchRuntime) }
+
 dependencies {
+    implementation(files(voiceRuntime).builtBy(fetchRuntime))
+    implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
 }
