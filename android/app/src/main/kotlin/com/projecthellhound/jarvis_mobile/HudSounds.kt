@@ -15,29 +15,26 @@ class HudSounds {
     private val rate = 24000
     @Volatile private var generation = 0
 
-    private fun tone(from: Double, to: Double, ms: Int, shimmer: Double = .2) =
+    // A fast attack, short resonant tail and faint inharmonic overtone.
+    private fun pulse(from: Double, to: Double, ms: Int, gain: Double) =
         ShortArray(ms * rate / 1000) { i ->
             val t = i.toDouble() / rate
             val u = t * 1000 / ms
             val phase = 2 * PI * t * (from + (to - from) * u / 2)
-            val env = sin(PI*u) * exp(-1.6*u)
-            (env * 5900 * (sin(phase) + shimmer * sin(phase * 2.013))).toInt().toShort()
+            val env = (1 - exp(-t * 660)) * exp(-3.8 * u) * minOf(1.0, (1-u)*15)
+            (env * gain * (sin(phase) + .23 * sin(phase * 1.506) +
+                .12 * sin(phase * 2.018))).toInt().toShort()
         }
 
     private val cues by lazy {
-        val tick = tone(1470.0, 1810.0, 68)
-        val high = tone(2210.0, 2280.0, 84)
-        val gap = ShortArray(850)
+        val gap = ShortArray(rate * 18 / 1000)
         mapOf(
-            "start" to tone(155.0, 910.0, 380, .5),
-            "lock" to (tick + gap + high),
-            "tick" to tick,
-            "scan" to (tone(760.0, 2080.0, 195) + gap + high + tick),
-            "ready" to (high + gap + tick + high),
-            "close" to tone(1580.0, 210.0, 180, .45),
-            "dock" to tone(900.0, 510.0, 98),
-            "rise" to tone(510.0, 900.0, 98),
-            "error" to tone(420.0, 260.0, 145)
+            "scan" to (pulse(1680.0, 2540.0, 75, 4300.0) + gap +
+                pulse(2740.0, 2610.0, 150, 3450.0)),
+            "ready" to (pulse(2050.0, 2090.0, 88, 3500.0) + gap +
+                pulse(3050.0, 3020.0, 100, 3000.0) + gap +
+                pulse(2680.0, 2690.0, 185, 3200.0)),
+            "close" to pulse(2480.0, 230.0, 235, 4800.0)
         )
     }
 
@@ -45,7 +42,7 @@ class HudSounds {
     fun dispose() { stop(); worker.shutdownNow() }
 
     fun play(name: String) {
-        val id = generation
+        val id = ++generation
         if (worker.isShutdown) return
         worker.execute {
             val samples = cues[name] ?: return@execute

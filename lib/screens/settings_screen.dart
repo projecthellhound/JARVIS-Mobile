@@ -480,22 +480,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Settings'),
-        actions: [
-          // The speed test is a diagnostic, not a destination — it belongs
-          // here rather than taking a third of the app's navigation.
-          if (_provider == "nvidia")
-            IconButton(
-              icon: const Icon(Icons.speed_outlined,
-                  color: HudTheme.textSecondary),
-              tooltip: 'Model speed test',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      SpeedTestScreen(settingsService: widget.settingsService),
-                ),
-              ),
-            ),
-        ],
       ),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -524,8 +508,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Animation sounds'),
-              subtitle:
-                  const Text('Briefing, display transitions and hologram cues'),
+              subtitle: const Text('Reactor, full power and hologram shutdown'),
               value: _hudSounds,
               onChanged: (v) async {
                 setState(() => _hudSounds = v);
@@ -534,7 +517,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               }),
           const SizedBox(height: 16),
           // Section: Provider Selection
-          _buildSectionHeader('SERVICE PROVIDER'),
+          _buildSectionHeader('AI PROVIDER'),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
@@ -568,7 +551,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 16),
 
           // Section: API Key
-          _buildSectionHeader('API CREDENTIALS'),
+          _buildSectionHeader('ACCESS KEY'),
           TextField(
             controller: _apiKeyCtl,
             obscureText: _obscureApiKey,
@@ -610,23 +593,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 labelText: 'Base URL',
                 helperText: 'Any OpenAI-compatible /chat/completions endpoint',
               ),
-            )
-          else
-            Row(
-              children: [
-                const Icon(Icons.link, size: 13, color: HudTheme.textMuted),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    _baseUrlCtl.text.trim().isEmpty
-                        ? providerById(_provider).baseUrl
-                        : _baseUrlCtl.text.trim(),
-                    style: const TextStyle(
-                        color: HudTheme.textMuted, fontSize: 11),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
             ),
           const SizedBox(height: 12),
 
@@ -736,188 +702,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               decoration: const InputDecoration(
                   labelText: 'Call me',
                   helperText: 'Leave blank to skip honorifics')),
-          // Section: Model Configuration
-          _buildSectionHeader('MODEL CONFIGURATION'),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _modelCtl,
-                  readOnly: _provider == 'nvidia',
-                  onTap: _provider == 'nvidia' && !_loadingModels
-                      ? _loadModels
-                      : null,
-                  onChanged: (_) => _saveSettings(),
-                  decoration: const InputDecoration(
-                    labelText: 'Model ID',
-                    helperText: 'Refresh checks NVIDIA with two short prompts.',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                icon: _loadingModels
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: HudTheme.cyan),
-                      )
-                    : const Icon(Icons.sync, color: HudTheme.cyan),
-                tooltip: 'Load models from server',
-                onPressed: _loadingModels ? null : _loadModels,
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Dynamic Model Routing (Single Key)
-          if (_provider == 'nvidia') ...[
-            _buildSectionHeader('NVIDIA ROUTING'),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: HudTheme.bgRaised,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: HudTheme.borderSubtle),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _routingMode,
-                  dropdownColor: HudTheme.bgRaised,
-                  isExpanded: true,
-                  items: const [
-                    DropdownMenuItem(
-                        value: 'manual', child: Text('Selected model only')),
-                    DropdownMenuItem(
-                      value: 'auto',
-                      child: Text('Auto (Smart Route - Recommended)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'fast',
-                      child: Text('Lightning'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'deep',
-                      child: Text('Ultra'),
-                    ),
-                  ],
-                  onChanged: (val) {
-                    if (val == null) return;
-                    setState(() {
-                      _routingMode = val;
-                      if (val != 'manual') {
-                        _modelCtl.text = val == 'deep'
-                            ? _deepModelCtl.text
-                            : _fastModelCtl.text;
-                      }
-                    });
-                    _saveSettings();
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-          // Temperature & Top P
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _tempCtl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  onChanged: (_) => _saveSettings(),
-                  decoration: const InputDecoration(
-                    labelText: 'Temperature',
-                    helperText: 'Desktop: 0.5',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _topPCtl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  onChanged: (_) => _saveSettings(),
-                  decoration: const InputDecoration(
-                    labelText: 'top_p',
-                    helperText: 'Desktop: 0.9',
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Max tokens & History Turns
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _maxTokensCtl,
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) => _saveSettings(),
-                  decoration: const InputDecoration(
-                    labelText: 'max_tokens',
-                    helperText: 'Desktop: 4096',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _maxTurnsCtl,
-                  keyboardType: TextInputType.number,
-                  onChanged: (_) => _saveSettings(),
-                  decoration: const InputDecoration(
-                    labelText: 'History Turns',
-                    helperText: 'Default: 8 turns',
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Extra Request Fields (JSON)
-          TextField(
-            controller: _extraFieldsCtl,
-            maxLines: 3,
-            onChanged: (_) => _saveSettings(),
-            decoration: const InputDecoration(
-              labelText: 'Extra request fields (JSON)',
-              helperText:
-                  'Desktop sends: {"chat_template_kwargs":{"thinking":false}}',
-              helperMaxLines: 2,
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Section: Persona / System Prompt
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _buildSectionHeader('PERSONA / SYSTEM PROMPT'),
-              TextButton(
-                onPressed: _resetSystemPrompt,
-                child: const Text('Reset to default',
-                    style: TextStyle(color: HudTheme.orange, fontSize: 11)),
-              ),
-            ],
-          ),
-          TextField(
-            controller: _systemPromptCtl,
-            maxLines: 5,
-            onChanged: (_) => _saveSettings(),
-            decoration: const InputDecoration(
-              labelText: 'Voice-style Persona',
-              helperText: 'Sent as messages[0] with role "system".',
-            ),
-          ),
-          const SizedBox(height: 24),
-
           // Section: Voice Configuration
           const ExpansionTile(
             title: Text('Tools and example commands'),
@@ -971,44 +755,250 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
           const SizedBox(height: 8),
-          TextField(
-            controller: _fishDailyCapCtl,
-            keyboardType: TextInputType.number,
-            onChanged: (_) => _saveSettings(),
-            decoration: const InputDecoration(
-              labelText: 'Daily Character Cap (0 = Unlimited)',
-              helperText:
-                  'Stops speech at your daily limit. Replies remain visible as text.',
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: HudTheme.bgRaised,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: HudTheme.borderSubtle),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              leading: const Icon(Icons.tune),
+              title: const Text('Advanced settings'),
+              subtitle:
+                  const Text('AI models, reply style and Fish usage limits'),
               children: [
-                const Text(
-                  'Fish Audio Usage:',
-                  style: TextStyle(color: HudTheme.textSecondary, fontSize: 12),
+                // Section: Model Configuration
+                _buildSectionHeader('MODEL CONFIGURATION'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _modelCtl,
+                        readOnly: _provider == 'nvidia',
+                        onTap: _provider == 'nvidia' && !_loadingModels
+                            ? _loadModels
+                            : null,
+                        onChanged: (_) => _saveSettings(),
+                        decoration: const InputDecoration(
+                          labelText: 'Model ID',
+                          helperText:
+                              'Refresh checks NVIDIA with two short prompts.',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      icon: _loadingModels
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: HudTheme.cyan),
+                            )
+                          : const Icon(Icons.sync, color: HudTheme.cyan),
+                      tooltip: 'Load models from server',
+                      onPressed: _loadingModels ? null : _loadModels,
+                    ),
+                  ],
                 ),
-                Text(
-                  'Today: $_fishUsageToday chars  |  Total: $_fishUsageTotal chars',
-                  style: const TextStyle(
-                    color: HudTheme.cyan,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                const SizedBox(height: 16),
+
+                // Dynamic Model Routing (Single Key)
+                if (_provider == 'nvidia') ...[
+                  _buildSectionHeader('NVIDIA ROUTING'),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: HudTheme.bgRaised,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: HudTheme.borderSubtle),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _routingMode,
+                        dropdownColor: HudTheme.bgRaised,
+                        isExpanded: true,
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'manual',
+                              child: Text('Selected model only')),
+                          DropdownMenuItem(
+                            value: 'auto',
+                            child: Text('Auto (Smart Route - Recommended)'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'fast',
+                            child: Text('Lightning'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'deep',
+                            child: Text('Ultra'),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          if (val == null) return;
+                          setState(() {
+                            _routingMode = val;
+                            if (val != 'manual') {
+                              _modelCtl.text = val == 'deep'
+                                  ? _deepModelCtl.text
+                                  : _fastModelCtl.text;
+                            }
+                          });
+                          _saveSettings();
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Temperature & Top P
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _tempCtl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        onChanged: (_) => _saveSettings(),
+                        decoration: const InputDecoration(
+                          labelText: 'Temperature',
+                          helperText: 'Higher is more creative',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: _topPCtl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        onChanged: (_) => _saveSettings(),
+                        decoration: const InputDecoration(
+                          labelText: 'Top P',
+                          helperText: 'Word variety (0–1)',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // Max tokens & History Turns
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _maxTokensCtl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => _saveSettings(),
+                        decoration: const InputDecoration(
+                          labelText: 'Max tokens',
+                          helperText: 'Reply length limit',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: _maxTurnsCtl,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => _saveSettings(),
+                        decoration: const InputDecoration(
+                          labelText: 'History Turns',
+                          helperText: 'Default: 8 turns',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // Extra Request Fields (JSON)
+                TextField(
+                  controller: _extraFieldsCtl,
+                  maxLines: 3,
+                  onChanged: (_) => _saveSettings(),
+                  decoration: const InputDecoration(
+                    labelText: 'Extra request fields (JSON)',
+                    helperText:
+                        'Desktop sends: {"chat_template_kwargs":{"thinking":false}}',
+                    helperMaxLines: 2,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 30),
+                const SizedBox(height: 20),
 
+                // Section: Persona / System Prompt
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _buildSectionHeader('PERSONALITY'),
+                    TextButton(
+                      onPressed: _resetSystemPrompt,
+                      child: const Text('Reset to default',
+                          style:
+                              TextStyle(color: HudTheme.orange, fontSize: 11)),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: _systemPromptCtl,
+                  maxLines: 5,
+                  onChanged: (_) => _saveSettings(),
+                  decoration: const InputDecoration(
+                    labelText: 'Voice-style Persona',
+                    helperText: 'How Jarvis should respond.',
+                  ),
+                ),
+                const SizedBox(height: 24),
+
+                if (_provider == "nvidia")
+                  ListTile(
+                    leading: const Icon(Icons.speed_outlined,
+                        color: HudTheme.textSecondary),
+                    title: const Text('Model speed test'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => SpeedTestScreen(
+                            settingsService: widget.settingsService),
+                      ),
+                    ),
+                  ),
+                TextField(
+                  controller: _fishDailyCapCtl,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => _saveSettings(),
+                  decoration: const InputDecoration(
+                    labelText: 'Daily Fish character limit (0 for no limit)',
+                    helperText:
+                        'At the limit, Jarvis switches to local speech.',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: HudTheme.bgRaised,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: HudTheme.borderSubtle),
+                  ),
+                  child: Wrap(
+                    spacing: 10,
+                    children: [
+                      const Text(
+                        'Fish Audio Usage:',
+                        style: TextStyle(
+                            color: HudTheme.textSecondary, fontSize: 12),
+                      ),
+                      Text(
+                        'Today: $_fishUsageToday chars  |  Total: $_fishUsageTotal chars',
+                        style: const TextStyle(
+                          color: HudTheme.cyan,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 30),
+              ]),
           _buildSectionHeader('ABOUT'),
           Row(
             children: [

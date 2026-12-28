@@ -52,7 +52,7 @@ class _SpeechSettingsState extends State<SpeechSettings>
     final choice = await widget.settings.speechProvider();
     final saved = {
       for (final lang in labels.keys)
-        lang: await widget.settings.readVoice(lang)
+        lang: await widget.settings.playbackVoice(lang)
     };
     final model = await widget.settings.getFishModel();
     final api = await widget.settings.getFishApiKey();
@@ -144,7 +144,9 @@ class _SpeechSettingsState extends State<SpeechSettings>
   Widget selector(String lang) {
     final value = selected[lang] ?? '';
     final choices = options(lang);
-    final missing = value.isNotEmpty && !choices.any((v) => v['name'] == value);
+    final missing = value != 'recommended' &&
+        value.isNotEmpty &&
+        !choices.any((v) => v['name'] == value);
     return ListTile(
       key: ValueKey('$lang:$value'),
       contentPadding: EdgeInsets.zero,
@@ -153,9 +155,11 @@ class _SpeechSettingsState extends State<SpeechSettings>
           ? 'Install voice data below'
           : missing
               ? 'Voice removed. Choose another.'
-              : value.isEmpty
-                  ? 'Android default · ${choices.length} options'
-                  : value),
+              : value == 'recommended'
+                  ? 'Jarvis choice · ${choices.length} options'
+                  : value.isEmpty
+                      ? 'Android default · ${choices.length} options'
+                      : value),
       trailing: const Icon(Icons.chevron_right),
       enabled: choices.isNotEmpty,
       onTap: () => pick(lang),
@@ -226,14 +230,19 @@ class _SpeechSettingsState extends State<SpeechSettings>
               DropdownButtonFormField<String>(
                   initialValue: fishModel,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Fish model'),
+                  decoration:
+                      const InputDecoration(labelText: 'Fish model · English'),
                   items: [
                     const DropdownMenuItem(
                         value: kDefaultFishModel,
-                        child: Text('S3 Pro Free · Fair use')),
+                        child: Text('S3 Pro Free · Limited usage')),
+                    const DropdownMenuItem(
+                        value: 's2.1-pro-free',
+                        child: Text('S2.1 Pro Free · Legacy')),
                     const DropdownMenuItem(
                         value: 's3-pro', child: Text('S3 Pro · Paid')),
-                    if (!{kDefaultFishModel, 's3-pro'}.contains(fishModel))
+                    if (!{kDefaultFishModel, 's3-pro', 's2.1-pro-free'}
+                        .contains(fishModel))
                       DropdownMenuItem(
                           value: fishModel, child: Text(fishModel)),
                   ],
@@ -242,8 +251,8 @@ class _SpeechSettingsState extends State<SpeechSettings>
                     await widget.settings.setFishModel(v);
                     if (mounted) setState(() => fishModel = v);
                   }),
-              Text(fishModel == kDefaultFishModel
-                  ? 'Free for testing and development within Fish limits. If unavailable, Jarvis uses local speech.'
+              Text(fishModel.endsWith('-free')
+                  ? 'Free for testing within Fish limits. Uses the standard speed. If unavailable, Jarvis uses local speech.'
                   : 'This cloud model may charge your Fish account.'),
               TextField(
                   controller: fishKey,
@@ -385,21 +394,29 @@ class _VoicePickerState extends State<VoicePicker> {
               const Divider(height: 1),
               Expanded(
                   child: ListView.separated(
-                      itemCount: widget.choices.length + 1,
+                      itemCount: widget.choices.length + 2,
                       separatorBuilder: (_, index) => const Divider(height: 1),
                       itemBuilder: (context, index) {
-                        final v = index == 0 ? null : widget.choices[index - 1];
-                        final id = v?['name'] ?? '';
+                        final v = index < 2 ? null : widget.choices[index - 2];
+                        final id =
+                            index == 0 ? 'recommended' : v?['name'] ?? '';
                         final region = v?['region'] ?? '';
                         final title = index == 0
-                            ? 'Android default'
-                            : '${index.toString().padLeft(2, "0")}  ${region.isEmpty ? widget.title : region}';
+                            ? 'Jarvis choice'
+                            : index == 1
+                                ? 'Android default'
+                                : '${(index - 1).toString().padLeft(2, "0")}  ${region.isEmpty ? widget.title : region}';
                         return ListTile(
                           leading: Icon(id == widget.current
                               ? Icons.radio_button_checked
                               : Icons.radio_button_unchecked),
                           title: Text(title),
-                          subtitle: id.isEmpty ? null : Text(id),
+                          subtitle: index == 0
+                              ? const Text(
+                                  'Uses a preferred voice when installed')
+                              : id.isEmpty
+                                  ? null
+                                  : Text(id),
                           selected: id == widget.current,
                           onTap: busy ? null : () => Navigator.pop(context, id),
                           trailing: IconButton(

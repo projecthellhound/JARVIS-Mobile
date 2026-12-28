@@ -614,7 +614,7 @@ class VoiceService {
             if (clean.isEmpty) continue;
             _words.addAll(clean.split(' '));
             spoken += clean.length;
-            socket.pushText(clean);
+            socket.pushText(fishDelivery(clean, model));
             socket.flush();
           }
         } finally {
@@ -709,7 +709,8 @@ class VoiceService {
           if (heard) continue;
         }
         if (stale()) return;
-        final voiceId = previewVoice ?? await _settingsService.readVoice(lang);
+        final voiceId =
+            previewVoice ?? await _settingsService.playbackVoice(lang);
         if (stale()) return;
         final audio = await offlineChannel
             .invokeMapMethod<String, dynamic>('synthesize', {
@@ -942,7 +943,7 @@ class VoiceService {
     try {
       final audioBytes = await _fishAudioService.synthesize(
         apiKey: apiKey,
-        text: cleanText,
+        text: fishDelivery(cleanText, model),
         voiceId: voiceId,
         model: model,
         speed: speed,

@@ -47,16 +47,13 @@ class _ChatScreenState extends State<ChatScreen>
     ..forward();
   late final _suit = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2150),
+      duration: const Duration(milliseconds: 1550),
       reverseDuration: const Duration(milliseconds: 580));
   double _dockX = .5;
   double yaw = 0, zoom = 1, baseZoom = 1;
   int _touches = 0;
   double _scaleOrigin = 1;
   bool _soundsEnabled = false;
-  int _nextCue = 0;
-  static const _sequence = [(9090, 'tick'), (11580, 'tick')];
-
   Future<void> _loadSounds() async {
     final prefs = await SharedPreferences.getInstance();
     _soundsEnabled = (prefs.getBool('hudSounds') ?? true) &&
@@ -77,23 +74,6 @@ class _ChatScreenState extends State<ChatScreen>
     }
     unawaited(AssistantTool.channel.invokeMethod<void>(
         'sound', {'name': sound}).catchError((Object _) {}));
-  }
-
-  void _animationCue() {
-    final elapsed = _clock.lastElapsedDuration?.inMilliseconds ?? 0;
-    while (_nextCue < _sequence.length && elapsed >= _sequence[_nextCue].$1) {
-      final (at, name) = _sequence[_nextCue++];
-      if (elapsed - at < 160 && _demo && _suit.value == 0) {
-        _cue(name);
-      }
-    }
-    if (_nextCue >= _sequence.length) _clock.removeListener(_animationCue);
-  }
-
-  void _restartCues() {
-    _clock.removeListener(_animationCue);
-    _nextCue = 0;
-    _clock.addListener(_animationCue);
   }
 
   Phase? flash;
@@ -183,12 +163,10 @@ class _ChatScreenState extends State<ChatScreen>
 
     unawaited(_loadSounds());
     _suit.addStatusListener((status) {
-      if (!_demo) return;
       if (status == AnimationStatus.forward) _cue('scan');
       if (status == AnimationStatus.completed) _cue('ready');
       if (status == AnimationStatus.reverse) _cue('close');
     });
-    _restartCues();
     _clock.repeat();
     _boot.addStatusListener((s) {
       if (mounted) setState(() {});
@@ -210,7 +188,8 @@ class _ChatScreenState extends State<ChatScreen>
 
   Timer? _dismissSuit;
   bool _demo = false;
-  void _endDemo() {
+  void _endDemo({bool interrupted = true}) {
+    if (interrupted && _demo) _cue('stop');
     _voiceService.stateNotifier.removeListener(_systemsCue);
     _dismissSuit?.cancel();
     if (_demo && mounted) setState(() => _demo = false);
@@ -240,10 +219,10 @@ class _ChatScreenState extends State<ChatScreen>
     _voiceService.stateNotifier.removeListener(_systemsCue);
     debugPrint('[Jarvis] systems audio started, assembling suit');
     _suit.forward(from: 0);
-    _dismissSuit = Timer(const Duration(milliseconds: 3370), () {
+    _dismissSuit = Timer(const Duration(milliseconds: 3150), () {
       if (!mounted || !_demo) return;
       _suit.reverse();
-      _endDemo();
+      _endDemo(interrupted: false);
     });
   }
 
@@ -1144,7 +1123,6 @@ class _ChatScreenState extends State<ChatScreen>
             _reveal.value = 0;
             _suit.value = 0;
             setState(() => _voiceMode = true);
-            _restartCues();
             _clock.value = 0;
             _clock.repeat();
             _boot.forward(from: 0);

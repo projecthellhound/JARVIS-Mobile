@@ -443,3 +443,10 @@ const speechLanguages = {
   'ta-IN': 'Tamil',
   'ml-IN': 'Malayalam'
 };
+
+// Translate a conversational reaction only for engines that support audio tags.
+// Keep the transcript, subtitles and Android fallback free of synthesis markup.
+String fishDelivery(String line, String model) {
+  if (model != 's3-pro' && model != kDefaultFishModel) return line;
+  return line.replaceFirst(RegExp(r'^Ha!(?=\s|$)'), '[laugh]');
+}

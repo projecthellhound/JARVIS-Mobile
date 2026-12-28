@@ -122,12 +122,13 @@ class FishAudioStreamService {
         'reference_id': voiceId,
         'format': 'pcm',
         'sample_rate': kFishPcmSampleRate,
-        'latency': model == 's3-pro-free' ? 'balanced' : 'low',
+        'latency': model.endsWith('-free') ? 'balanced' : 'low',
         'chunk_length': 100,
         'model': model,
-        'prosody': {
-          'speed': speed.clamp(kMinSpeechSpeed, kMaxSpeechSpeed),
-        },
+        if (!model.endsWith('-free'))
+          'prosody': {
+            'speed': speed.clamp(kMinSpeechSpeed, kMaxSpeechSpeed),
+          },
       },
     });
 

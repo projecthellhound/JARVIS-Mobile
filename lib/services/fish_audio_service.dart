@@ -100,7 +100,7 @@ class FishAudioService {
       'format': 'mp3',
       'model': model,
       'latency': 'balanced',
-      'prosody': {'speed': clampedSpeed},
+      if (!model.endsWith('-free')) 'prosody': {'speed': clampedSpeed},
     });
 
     http.Response response;

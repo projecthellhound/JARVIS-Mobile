@@ -109,7 +109,14 @@ class OfflineSpeech(private val activity: Activity, messenger: BinaryMessenger) 
 
     private fun select(tts: TextToSpeech, lang: String, name: String): Voice? {
         val options = available(tts).filter { it.locale.language == lang }
-        if (name.isNotEmpty()) return options.firstOrNull { it.name == name }
+        if (name == "recommended") {
+            val preferred = when (lang) {
+                "ta" -> "ta-in-x-tac-local"
+                "ml" -> "ml-in-x-mle-local"
+                else -> "en-gb-x-gbd-local"
+            }
+            options.firstOrNull { it.name == preferred }?.let { return it }
+        } else if (name.isNotEmpty()) return options.firstOrNull { it.name == name }
         val default = tts.defaultVoice
         options.firstOrNull { it.name == default?.name }?.let { return it }
         val locale = when {
