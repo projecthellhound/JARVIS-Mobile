@@ -1,4 +1,4 @@
-import '../widgets/studio_settings.dart';
+import '../widgets/speech_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/gmail_settings.dart';
 import '../widgets/update_dialog.dart';
@@ -18,6 +18,7 @@ import 'speed_test_screen.dart';
 class SettingsScreen extends StatefulWidget {
   final SettingsService settingsService;
   final Future<void> Function(String)? preview;
+  final Future<void> Function(String, String, String)? previewReadVoice;
   final VoidCallback? onSettingsChanged;
 
   const SettingsScreen({
@@ -25,6 +26,7 @@ class SettingsScreen extends StatefulWidget {
     required this.settingsService,
     this.onSettingsChanged,
     this.preview,
+    this.previewReadVoice,
   });
 
   @override
@@ -47,15 +49,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _maxTurnsCtl = TextEditingController();
 
   // Voice controllers & state
-  final _fishApiKeyCtl = TextEditingController();
-  final _fishVoiceIdCtl = TextEditingController();
-  final _fishModelCtl = TextEditingController();
   final _sttLangCtl = TextEditingController();
   final _fishDailyCapCtl = TextEditingController();
   final _fastModelCtl = TextEditingController();
   final _deepModelCtl = TextEditingController();
   String _routingMode = 'auto';
-  bool _obscureFishKey = true;
   bool _hudSounds = true;
   bool _speakAgenda = false;
   bool _speakReplies = true;
@@ -138,9 +136,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final extra = await widget.settingsService.getExtraFields();
     final prompt = await widget.settingsService.getSystemPrompt();
     final maxTurns = await widget.settingsService.getMaxTurns();
-    final fishKey = await widget.settingsService.getFishApiKey();
-    final fishVoice = await widget.settingsService.getFishVoiceId();
-    final fishModel = await widget.settingsService.getFishModel();
     final speakReplies = await widget.settingsService.getSpeakReplies();
     final sttLang = await widget.settingsService.getSttLanguage();
     final preferOffline =
@@ -170,9 +165,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _extraFieldsCtl.text = extra;
       _systemPromptCtl.text = prompt;
       _maxTurnsCtl.text = maxTurns.toString();
-      _fishApiKeyCtl.text = fishKey;
-      _fishVoiceIdCtl.text = fishVoice;
-      _fishModelCtl.text = fishModel;
       _speakReplies = speakReplies;
       _sttLangCtl.text = sttLang;
       _preferOfflineRecognition = preferOffline;
@@ -213,8 +205,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await widget.settingsService
         .setMaxTurns(int.tryParse(_maxTurnsCtl.text) ?? 8);
 
-    await widget.settingsService.setFishVoiceId(_fishVoiceIdCtl.text);
-    await widget.settingsService.setFishModel(_fishModelCtl.text);
     await widget.settingsService.setSpeakReplies(_speakReplies);
     await widget.settingsService.setSttLanguage(_sttLangCtl.text);
     await widget.settingsService
@@ -474,9 +464,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _extraFieldsCtl.dispose();
     _systemPromptCtl.dispose();
     _maxTurnsCtl.dispose();
-    _fishApiKeyCtl.dispose();
-    _fishVoiceIdCtl.dispose();
-    _fishModelCtl.dispose();
     _sttLangCtl.dispose();
     _fishDailyCapCtl.dispose();
     _name.dispose();
@@ -532,7 +519,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     .setBool('speakAgenda', v);
               }),
           const GmailSettings(),
-          StudioSettings(widget.settingsService),
+          SpeechSettings(widget.settingsService,
+              preview: widget.previewReadVoice),
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Animation sounds'),
@@ -602,31 +590,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _fishApiKeyCtl,
-            obscureText: _obscureFishKey,
-            autocorrect: false,
-            enableSuggestions: false,
-            onChanged: widget.settingsService.setFishApiKey,
-            decoration: InputDecoration(
-              labelText: 'Fish Audio Pro key (optional)',
-              hintText: 'Paid API key',
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscureFishKey ? Icons.visibility_off : Icons.visibility,
-                  color: HudTheme.cyan,
-                  size: 20,
-                ),
-                onPressed: () =>
-                    setState(() => _obscureFishKey = !_obscureFishKey),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-              'Your model key enables chat. Only enter a Fish key if you have paid API access. Speech and previews use credits.',
-              style: TextStyle(fontSize: 12, color: HudTheme.textSecondary)),
-          const SizedBox(height: 6),
           Wrap(spacing: 10, children: [
             if (providerById(_provider).keyUrl.isNotEmpty)
               TextButton.icon(
@@ -634,11 +597,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onPressed: () => _openKeyPage(providerById(_provider).keyUrl),
                   label: Text(
                       'Get ${providerById(_provider).label.split(" (").first} key')),
-            TextButton.icon(
-                icon: const Icon(Icons.open_in_new, size: 16),
-                onPressed: () =>
-                    _openKeyPage('https://fish.audio/app/developers/api-keys/'),
-                label: const Text('Get paid Fish API key')),
           ]),
           const SizedBox(height: 12),
 
@@ -982,35 +940,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           _buildSectionHeader('VOICE CONFIGURATION'),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: _fishVoiceIdCtl,
-                  onChanged: (_) => _saveSettings(),
-                  decoration: const InputDecoration(
-                    labelText: 'Voice ID',
-                    helperText: 'Blank uses the JARVIS voice',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _fishModelCtl,
-                  onChanged: (_) => _saveSettings(),
-                  decoration: const InputDecoration(
-                    labelText: 'Model',
-                    helperText: 'Paid · s2.1-pro',
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Speak replies',

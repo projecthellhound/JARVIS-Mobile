@@ -2,66 +2,49 @@ package com.projecthellhound.jarvis_mobile
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ContentValues
+import android.os.Build
+import android.provider.MediaStore
 import android.media.AudioFormat
-import android.os.*
-import android.speech.tts.*
-import com.k2fsa.sherpa.onnx.*
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
-import java.io.*
-import java.net.URL
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.security.MessageDigest
-import java.util.concurrent.Executors
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
+import kotlin.concurrent.thread
 
 class OfflineSpeech(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "jarvis/offline")
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
-    private val downloads = Executors.newSingleThreadExecutor()
-    private val pack = File(activity.noBackupFilesDir, "alan-v1")
-    private var piper: OfflineTts? = null
     private var engine: TextToSpeech? = null
     private var ready = false
     private var closed = false
-    private var waiting: (() -> Unit)? = null
+    private val pending = mutableListOf<(TextToSpeech?) -> Unit>()
     private var active: MethodChannel.Result? = null
     private var sequence = 0
     private var temp: File? = null
-    private var downloading = false
-
-    private fun alan(): OfflineTts {
-        piper?.let { return it }
-        val vits = OfflineTtsVitsModelConfig(
-            model = File(pack, "en_GB-alan-medium.onnx").path,
-            tokens = File(pack, "tokens.txt").path,
-            dataDir = File(pack, "espeak-ng-data").path
-        )
-        return OfflineTts(null, OfflineTtsConfig(model = OfflineTtsModelConfig(
-            vits = vits, numThreads = 2, provider = "cpu"
-        ))).also { piper = it }
-    }
+    private var currentVoice: String? = null
 
     init {
+        // Bind while Flutter draws the first frame. No sound is played here.
+        withEngine {}
+        val retired = File(activity.noBackupFilesDir, "alan-v1")
+        if (retired.exists()) thread(name = "remove-old-voice") { retired.deleteRecursively() }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "installed" -> result.success(pack.isDirectory)
-                "download" -> {
-                    if (downloading || pack.isDirectory) {
-                        result.success(pack.isDirectory)
-                    } else {
-                        downloading = true
-                        downloads.execute {
-                            val ok = runCatching { install() }.isSuccess
-                            main.post {
-                                downloading = false
-                                if (!closed) result.success(ok)
-                            }
-                        }
+                "list" -> withEngine { tts ->
+                    val choices = tts?.let { available(it) }.orEmpty().map {
+                        mapOf("language" to it.locale.language, "name" to it.name,
+                              "region" to it.locale.getDisplayCountry(Locale.ENGLISH))
                     }
+                    result.success(choices)
                 }
                 "voices" -> {
                     try {
@@ -79,68 +62,112 @@ class OfflineSpeech(private val activity: Activity, messenger: BinaryMessenger) 
                     stop()
                     val id = sequence
                     active = result
-                    val lang = call.argument<String>("language")!!
-                    val text = call.argument<String>("text")!!
-                    val speed = call.argument<Double>("speed")!!.toFloat()
-                    val read = { readAloud(id, lang, text, speed) }
-                    if (lang == "en" && pack.isDirectory) {
-                        worker.execute {
-                            val data = runCatching {
-                                val audio = alan().generate(text, 0, speed)
-                                check(audio.samples.isNotEmpty())
-                                val bytes = ByteBuffer.allocate(audio.samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-                                for (s in audio.samples) bytes.putShort((s.coerceIn(-1f,1f)*32767).toInt().toShort())
-                                audio.sampleRate to bytes.array()
-                            }.getOrNull()
-                            main.post {
-                                if (id == sequence) {
-                                    if (data == null) read() else complete(id, data.first, data.second)
-                                }
-                            }
+                    val lang = call.argument<String>("language").orEmpty()
+                    val text = call.argument<String>("text").orEmpty()
+                    val speed = call.argument<Double>("speed")?.toFloat() ?: 1f
+                    val name = call.argument<String>("voice").orEmpty()
+                    val sample = call.argument<Int>("sampleNumber")?.takeIf { lang=="en" && it in 1..10 }
+                    withEngine { tts ->
+                        if (id == sequence) {
+                            if (tts == null) complete(id)
+                            else readAloud(tts, id, lang, text, speed, name, sample)
                         }
-                    } else read()
+                    }
                 }
                 else -> result.notImplemented()
             }
         }
     }
 
-    private fun complete(id: Int, rate: Int = 0, pcm: ByteArray? = null) {
+    private fun withEngine(action: (TextToSpeech?) -> Unit) {
+        if (ready) return action(engine)
+        pending.add(action)
+        if (engine != null) return
+        try {
+            engine = TextToSpeech(activity.applicationContext) { status ->
+                main.post {
+                    if (!closed) initialized(status == TextToSpeech.SUCCESS)
+                }
+            }
+        } catch (_: Exception) { initialized(false) }
+    }
+
+    private fun initialized(success: Boolean) {
+        ready = success
+        if (!ready) { engine?.shutdown(); engine = null }
+        val actions = pending.toList()
+        pending.clear()
+        actions.forEach { it(engine) }
+    }
+
+    private fun available(tts: TextToSpeech): List<Voice> = runCatching {
+        tts.voices.orEmpty().filter {
+            it.locale.language in setOf("en", "ta", "ml") && !it.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+        }.distinctBy { it.name }.sortedBy { it.name }
+    }.getOrDefault(emptyList())
+
+    private fun select(tts: TextToSpeech, lang: String, name: String): Voice? {
+        val options = available(tts).filter { it.locale.language == lang }
+        if (name.isNotEmpty()) return options.firstOrNull { it.name == name }
+        val default = tts.defaultVoice
+        options.firstOrNull { it.name == default?.name }?.let { return it }
+        val locale = when {
+            lang != "en" -> Locale(lang,"IN")
+            Locale.getDefault().language == "en" -> Locale.getDefault()
+            else -> Locale.UK
+        }
+        // Use Android's own language preference when no explicit Jarvis choice exists.
+        tts.setLanguage(locale)
+        val preferred = tts.voice?.name
+        return options.firstOrNull { it.name == preferred }
+            ?: options.firstOrNull { it.locale.country == locale.country }
+            ?: options.firstOrNull()
+    }
+
+    private fun saveVoiceSample(file: File, name: String, number: Int): Boolean {
+        if (Build.VERSION.SDK_INT < 29 || file.length() <= 44) return false
+        val resolver = activity.contentResolver
+        val safe = name.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64)
+        val metadata = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, number.toString().padStart(2, '0') + "-" + safe + ".wav")
+            put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Jarvis Voices")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, metadata) ?: return false
+        try {
+            resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            check(resolver.update(uri, ready, null, null) > 0)
+            return true
+        } catch (_: Exception) {
+            resolver.delete(uri, null, null)
+            return false
+        }
+    }
+
+    private fun complete(id: Int, rate: Int = 0, pcm: ByteArray? = null, saved: Boolean? = null) {
         if (id != sequence) return
         val result = active ?: return
         active = null
         temp?.delete()
         temp = null
         if (rate <= 0 || pcm == null || pcm.isEmpty()) result.error("missing_voice", null, null)
-        else result.success(mapOf("rate" to rate, "pcm" to pcm))
+        else if (saved != null) result.success(mapOf("saved" to saved))
+        else {
+            Log.i("JarvisVoice", "ready voice=$currentVoice rate=$rate")
+            result.success(mapOf("rate" to rate, "pcm" to pcm))
+        }
     }
 
-    private fun readAloud(id: Int, lang: String, text: String, speed: Float) {
-        if (!ready) {
-            waiting = { if (ready) readAloud(id, lang, text, speed) else complete(id) }
-            if (engine == null) {
-                engine = TextToSpeech(activity.applicationContext) { status ->
-                    main.post {
-                        ready = status == TextToSpeech.SUCCESS
-                        if (!ready) { engine?.shutdown(); engine = null }
-                        val next = waiting
-                        waiting = null
-                        next?.invoke()
-                    }
-                }
-            }
-            return
-        }
-        val tts = engine ?: return complete(id)
+    private fun readAloud(tts: TextToSpeech, id: Int, lang: String, text: String, speed: Float, name: String, sample: Int?) {
         try {
-            val country = if (lang == "en") "GB" else "IN"
-            val voice = tts.voices.orEmpty().filter {
-                it.locale.language == lang && !it.isNetworkConnectionRequired &&
-                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
-            }.sortedWith(compareByDescending<Voice> { it.locale.country == country }
-                .thenByDescending { it.quality }.thenBy { it.latency }.thenBy { it.name }).firstOrNull()
-                ?: return complete(id)
-            if (tts.setVoice(voice) != TextToSpeech.SUCCESS) return complete(id)
+            val voice = select(tts, lang, name) ?: return complete(id)
+            if (tts.setVoice(voice) != TextToSpeech.SUCCESS || tts.voice?.name != voice.name) {
+                return complete(id)
+            }
+            currentVoice = voice.name
             tts.setSpeechRate(speed)
             val file = File.createTempFile("read-", ".wav", activity.cacheDir)
             temp = file
@@ -160,7 +187,8 @@ class OfflineSpeech(private val activity: Activity, messenger: BinaryMessenger) 
                 override fun onDone(key: String) {
                     if (key != id.toString()) return
                     val bytes = buffer.toByteArray()
-                    main.post { complete(id, rate, bytes) }
+                    val saved = sample?.let { runCatching { saveVoiceSample(file, name, it) }.getOrDefault(false) }
+                    main.post { complete(id, rate, bytes, saved) }
                 }
             })
             if (tts.synthesizeToFile(text, Bundle(), file, id.toString()) != TextToSpeech.SUCCESS) complete(id)
@@ -169,7 +197,6 @@ class OfflineSpeech(private val activity: Activity, messenger: BinaryMessenger) 
 
     private fun stop() {
         sequence++
-        waiting = null
         if (active != null) engine?.stop()
         active?.error("cancelled", null, null)
         active = null
@@ -181,51 +208,7 @@ class OfflineSpeech(private val activity: Activity, messenger: BinaryMessenger) 
         closed = true
         channel.setMethodCallHandler(null)
         stop()
+        pending.clear()
         engine?.shutdown()
-        worker.execute { piper?.release() }
-        worker.shutdown()
-        downloads.shutdown()
-    }
-
-    private fun install() {
-        val name = "vits-piper-en_GB-alan-medium-int8"
-        val archive = File.createTempFile("alan-", ".bz2", activity.cacheDir)
-        val staging = File(pack.parentFile, "alan-${System.nanoTime()}")
-        try {
-            val request = URL("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$name.tar.bz2").openConnection()
-            request.connectTimeout = 15000
-            request.readTimeout = 60000
-            val digest = MessageDigest.getInstance("SHA-256")
-            java.security.DigestInputStream(request.getInputStream(), digest).use { input ->
-                archive.outputStream().use { out ->
-                    val block = ByteArray(65536)
-                    var total = 0
-                    while (true) {
-                        val n = input.read(block)
-                        if (n < 0) break
-                        total += n
-                        check(total <= 21103831)
-                        out.write(block, 0, n)
-                    }
-                }
-            }
-            check(digest.digest().joinToString("") { "%02x".format(it) } ==
-                "f0b2526c9600657141ccbbe412f6159dceedab5bab4ba4e8857d9443acb50de4")
-            TarArchiveInputStream(BZip2CompressorInputStream(archive.inputStream().buffered())).use { tar ->
-                while (true) {
-                    val entry = tar.nextEntry ?: break
-                    if (!entry.isFile || !entry.name.startsWith("$name/")) continue
-                    val file = File(staging, entry.name.removePrefix("$name/"))
-                    check(file.canonicalPath.startsWith(staging.canonicalPath + "/"))
-                    file.parentFile?.mkdirs()
-                    file.outputStream().use { tar.copyTo(it) }
-                }
-            }
-            check(File(staging, "tokens.txt").isFile && staging.renameTo(pack))
-            if (!worker.isShutdown) worker.execute { runCatching { alan() } }
-        } finally {
-            archive.delete()
-            staging.deleteRecursively()
-        }
     }
 }

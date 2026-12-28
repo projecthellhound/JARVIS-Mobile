@@ -35,7 +35,11 @@ class PcmPlayer {
   bool get isPlaying => _handle != null;
 
   /// Brings the engine up. Safe to call repeatedly.
-  Future<bool> ensureInitialised() async {
+  Future<bool>? _initializing;
+  Future<bool> ensureInitialised() =>
+      _initializing ??= _initialize().whenComplete(() => _initializing = null);
+
+  Future<bool> _initialize() async {
     if (_engine != null && _engine!.isInitialized) return true;
     try {
       final engine = SoLoud.instance;

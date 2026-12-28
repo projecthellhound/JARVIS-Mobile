@@ -54,8 +54,8 @@ class FishStreamException implements Exception {
 /// Text is pushed in as the model produces it, so synthesis overlaps
 /// generation instead of waiting for a finished answer.
 class FishAudioStreamService {
-  final WebSocketChannel Function(Uri, {Iterable<String>? protocols, Map<String, dynamic>? headers})
-      _connect;
+  final WebSocketChannel Function(Uri,
+      {Iterable<String>? protocols, Map<String, dynamic>? headers}) _connect;
 
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
@@ -122,7 +122,7 @@ class FishAudioStreamService {
         'reference_id': voiceId,
         'format': 'pcm',
         'sample_rate': kFishPcmSampleRate,
-        'latency': 'low',
+        'latency': model == 's3-pro-free' ? 'balanced' : 'low',
         'chunk_length': 100,
         'model': model,
         'prosody': {
@@ -134,7 +134,9 @@ class FishAudioStreamService {
     _sub = _channel!.stream.listen(
       _onFrame,
       onError: (Object e) {
-        if (!out.isClosed) out.addError(FishStreamException('Voice stream error: $e'));
+        if (!out.isClosed) {
+          out.addError(FishStreamException('Voice stream error: $e'));
+        }
         _teardown();
       },
       onDone: () {
@@ -253,4 +255,3 @@ class FishAudioStreamService {
     _out = null;
   }
 }
-

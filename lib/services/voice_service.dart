@@ -1,5 +1,4 @@
 import 'english_speech.dart';
-import 'studio_speech.dart';
 import 'package:http/http.dart' as http;
 import 'dart:async';
 import 'dart:io';
@@ -395,7 +394,7 @@ class VoiceService {
     _isHolding = false;
   }
 
-  http.Client? _studioClient;
+  http.Client? _elevenClient;
   void _warmupFishConnection() async {
     if (await _settingsService.speechProvider() != 'fish' || _disposed) return;
     _settingsService.getFishApiKey().then((key) {
@@ -543,7 +542,7 @@ class VoiceService {
     // reply; the request itself kept running, kept the connection busy, and on
     // the free tier still counted against the character cap.
     try {
-      _studioClient?.close();
+      _elevenClient?.close();
       _fishAudioService.abortInFlight();
     } catch (_) {}
     try {
@@ -656,10 +655,11 @@ class VoiceService {
     }
   }
 
-  Future<void> _readReplies(Stream<String> input, int generation,
-      String provider, String locale) async {
+  Future<void> _readReplies(
+      Stream<String> input, int generation, String provider, String locale,
+      {String? previewVoice}) async {
     final client = http.Client();
-    _studioClient = client;
+    _elevenClient = client;
     bool stale() =>
         generation != _playbackGeneration || _disposed || _isPlaybackCancelled;
     var rate = 0;
@@ -709,10 +709,13 @@ class VoiceService {
           if (heard) continue;
         }
         if (stale()) return;
+        final voiceId = previewVoice ?? await _settingsService.readVoice(lang);
+        if (stale()) return;
         final audio = await offlineChannel
             .invokeMapMethod<String, dynamic>('synthesize', {
           'text': clean,
           'language': lang,
+          'voice': voiceId,
           'speed': lang == 'en' ? _pace : _pace.clamp(.85, 1.05)
         }).timeout(const Duration(seconds: 45));
         if (stale()) return;
@@ -725,13 +728,30 @@ class VoiceService {
     } catch (_) {
       if (!stale()) {
         onNotice?.call(
-            'Offline voice unavailable. Open Settings → Speech provider to install a voice for this language.');
+            'Voice unavailable. Choose or install a voice in Settings → Speech provider.');
         await _pcmPlayer.stop();
       }
     } finally {
       client.close();
-      if (identical(client, _studioClient)) _studioClient = null;
+      if (identical(client, _elevenClient)) _elevenClient = null;
       if (!stale() && !_isHolding) setState(VoiceState.idle);
+    }
+  }
+
+  void prepareSpeech() {
+    unawaited(_pcmPlayer.ensureInitialised());
+  }
+
+  Future<void> previewReadVoice(String language, String text, String id) async {
+    await stopPlayback();
+    if (_disposed || _isHolding) return;
+    final generation = ++_playbackGeneration;
+    _isPlaybackCancelled = false;
+    setState(VoiceState.thinking);
+    _pcmPlayer.gain = await _settingsService.getVolume();
+    if (generation == _playbackGeneration) {
+      await _readReplies(Stream.value(text), generation, 'offline', language,
+          previewVoice: id);
     }
   }
 
@@ -758,43 +778,6 @@ class VoiceService {
         speechLanguage('', locale) != 'en') {
       return _readReplies(textStream, currentGen, provider, locale);
     }
-    final port =
-        provider == 'studio' ? await _settingsService.studioPort() : null;
-    if (provider == 'studio' && port == null) {
-      return _readReplies(textStream, currentGen, 'offline', locale);
-    }
-    if (currentGen != _playbackGeneration) return;
-    if (port != null) {
-      final client = http.Client();
-      _studioClient = client;
-      try {
-        final token = await _settingsService.studioToken();
-        _pace = await _settingsService.getSpeechSpeed();
-        await for (final raw in _bufferStreamIntoSpeechChunks(textStream)) {
-          if (currentGen != _playbackGeneration) break;
-          final clean = sanitizeTextForSpeech(raw);
-          if (clean.isEmpty) continue;
-          final bytes =
-              await StudioSpeech.generate(client, port, token, clean, _pace)
-                  .timeout(const Duration(seconds: 60));
-          if (currentGen != _playbackGeneration) break;
-          setState(VoiceState.speaking);
-          await _playAudioBytes(bytes);
-        }
-      } catch (_) {
-        if (currentGen == _playbackGeneration) {
-          onNotice?.call(
-              'VoiceStudio unavailable. Check the phone server, port and current token.');
-        }
-      } finally {
-        client.close();
-        if (identical(_studioClient, client)) _studioClient = null;
-        if (currentGen == _playbackGeneration && !_disposed && !_isHolding) {
-          setState(VoiceState.idle);
-        }
-      }
-      return;
-    }
     final fishKey = await _settingsService.getFishApiKey();
     final voiceId = await _settingsService.getFishVoiceId();
     final fishModel = await _settingsService.getFishModel();
@@ -809,7 +792,7 @@ class VoiceService {
     // something to depend on without a way back.
     if (currentGen != _playbackGeneration) return;
     if (fishKey.trim().isEmpty || isCapReached) {
-      onNotice?.call('Fish Audio Pro unavailable. Using offline speech.');
+      onNotice?.call('Fish Audio unavailable. Using offline speech.');
       return _readReplies(textStream, currentGen, 'offline', locale);
     }
     var remainingText = textStream;

@@ -135,6 +135,10 @@ class _ChatScreenState extends State<ChatScreen>
     await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => SettingsScreen(
             settingsService: widget.settingsService,
+            previewReadVoice: (lang, text, id) async {
+              if (_isStreaming || _isHoldingMic) return;
+              await _voiceService.previewReadVoice(lang, text, id);
+            },
             preview: (text) async {
               if (_isStreaming || _isHoldingMic) return;
               await _voiceService.stopPlayback();
@@ -162,6 +166,10 @@ class _ChatScreenState extends State<ChatScreen>
     WidgetsBinding.instance.addObserver(this);
     _voiceService = widget.voiceService ??
         VoiceService(settingsService: widget.settingsService);
+    if (widget.voiceService == null) {
+      _voiceService.prepareSpeech();
+      unawaited(widget.settingsService.retireLegacySpeech().catchError((_) {}));
+    }
     _voiceService.onNotice = (notice) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1055,6 +1063,10 @@ class _ChatScreenState extends State<ChatScreen>
     _ttsStreamController?.close();
     _turnId++;
     _voiceService.stateNotifier.removeListener(_systemsCue);
+    if (widget.voiceService == null) {
+      _voiceService.prepareSpeech();
+      unawaited(widget.settingsService.retireLegacySpeech().catchError((_) {}));
+    }
     _voiceService.onNotice = null;
     timer?.cancel();
     _dismissSuit?.cancel();

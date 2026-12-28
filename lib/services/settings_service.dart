@@ -222,10 +222,34 @@ class SettingsService {
 
   // ── Fish Audio API Key ─────────────────────────────────────
 
-  Future<String> speechProvider() async =>
-      (await _getPrefs()).getString('speechProvider') ?? 'offline';
+  Future<String> speechProvider() async {
+    final value = (await _getPrefs()).getString('speechProvider');
+    return value == 'fish' || value == 'eleven' ? value! : 'offline';
+  }
+
+  Future<void> retireLegacySpeech() async {
+    final prefs = await _getPrefs();
+    if (prefs.getString('speechProvider') == 'studio') {
+      await setSpeechProvider('offline');
+    }
+    if (prefs.containsKey('studioPort')) {
+      await _secureStorage.delete(key: 'studioToken');
+      await prefs.remove('studioPort');
+    }
+  }
+
+  Future<String> readVoice(String language) async =>
+      (await _getPrefs()).getString('readVoice.$language') ?? '';
+
+  Future<void> setReadVoice(String language, String id) async {
+    if (!{'en', 'ta', 'ml'}.contains(language)) {
+      throw ArgumentError.value(language);
+    }
+    await (await _getPrefs()).setString('readVoice.$language', id);
+  }
+
   Future<void> setSpeechProvider(String value) async {
-    if (!{'offline', 'eleven', 'fish', 'studio'}.contains(value)) {
+    if (!{'offline', 'eleven', 'fish'}.contains(value)) {
       throw ArgumentError.value(value);
     }
     await (await _getPrefs()).setString('speechProvider', value);
@@ -245,20 +269,6 @@ class SettingsService {
       (await _getPrefs()).getString('elevenVoice') ?? '';
   Future<void> setElevenVoice(String value) async {
     await (await _getPrefs()).setString('elevenVoice', value.trim());
-  }
-
-  Future<int?> studioPort() async => (await _getPrefs()).getInt('studioPort');
-  Future<String> studioToken() async =>
-      await _secureStorage.read(key: 'studioToken') ?? '';
-  Future<void> setStudio(int? port, String token) async {
-    final prefs = await _getPrefs();
-    if (port == null) {
-      await prefs.remove('studioPort');
-      await _secureStorage.delete(key: 'studioToken');
-    } else {
-      await _secureStorage.write(key: 'studioToken', value: token);
-      await prefs.setInt('studioPort', port);
-    }
   }
 
   Future<String> getFishApiKey() async {
@@ -317,7 +327,8 @@ class SettingsService {
   Future<String> getFishModel() async {
     final prefs = await _getPrefs();
     final model = prefs.getString(_prefFishModel)?.trim() ?? '';
-    return model.isEmpty || model == 's2.1-pro-free'
+    return model.isEmpty ||
+            const {'s2.1-pro-free', 's2.1-pro', 's2-pro', 's1'}.contains(model)
         ? kDefaultFishModel
         : model;
   }
