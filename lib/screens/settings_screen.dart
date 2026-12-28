@@ -484,6 +484,147 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
+          ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              leading: const Icon(Icons.key),
+              title: const Text('AI connection'),
+              subtitle: Text(_apiKeyCtl.text.isEmpty
+                  ? 'Add an AI key to start chatting'
+                  : providerById(_provider).label),
+              initiallyExpanded: _apiKeyCtl.text.isEmpty,
+              children: [
+                // Section: Provider Selection
+                _buildSectionHeader('AI PROVIDER'),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: HudTheme.bgRaised,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: HudTheme.borderSubtle),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _provider,
+                      dropdownColor: HudTheme.bgRaised,
+                      isExpanded: true,
+                      items: [
+                        for (final p in kChatProviders)
+                          DropdownMenuItem(value: p.id, child: Text(p.label)),
+                      ],
+                      onChanged: (val) async {
+                        if (val == null || val == _provider) return;
+                        setState(() => _ready = false);
+                        final cfg = widget.settingsService;
+                        final chosen = providerById(val);
+                        await cfg.setProvider(val);
+                        await cfg.setBaseUrl(chosen.baseUrl);
+                        await cfg.setModel(chosen.defaultModel);
+                        await cfg.setExtraFields(chosen.extraFields);
+                        if (mounted) await _loadSettings();
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Section: API Key
+                _buildSectionHeader('ACCESS KEY'),
+                TextField(
+                  controller: _apiKeyCtl,
+                  obscureText: _obscureApiKey,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (v) {
+                    setState(() {});
+                    widget.settingsService.setApiKey(v);
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'API Key',
+                    hintText: 'Provider API key',
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _obscureApiKey
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                        color: HudTheme.cyan,
+                        size: 20,
+                      ),
+                      onPressed: () =>
+                          setState(() => _obscureApiKey = !_obscureApiKey),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(spacing: 10, children: [
+                  if (providerById(_provider).keyUrl.isNotEmpty)
+                    TextButton.icon(
+                        icon: const Icon(Icons.open_in_new, size: 16),
+                        onPressed: () =>
+                            _openKeyPage(providerById(_provider).keyUrl),
+                        label: Text(
+                            'Get ${providerById(_provider).label.split(" (").first} key')),
+                ]),
+                const SizedBox(height: 12),
+
+                // The endpoint is the app's job, not the operator's: a preset already
+                // knows where to call, so only Custom asks for a URL.
+                if (providerById(_provider).isCustom)
+                  TextField(
+                    controller: _baseUrlCtl,
+                    onChanged: (_) => _saveSettings(),
+                    decoration: const InputDecoration(
+                      labelText: 'Base URL',
+                      helperText:
+                          'Any OpenAI-compatible /chat/completions endpoint',
+                    ),
+                  ),
+                const SizedBox(height: 12),
+
+                // Test Connection button
+                ElevatedButton.icon(
+                  onPressed: _testingConnection ? null : _testConnection,
+                  icon: _testingConnection
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: HudTheme.cyan),
+                        )
+                      : const Icon(Icons.cable, size: 18),
+                  label: Text(
+                      _testingConnection ? 'TESTING...' : 'TEST CONNECTION'),
+                ),
+                if (_connectionStatus != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: _connectionSuccess
+                          ? HudTheme.good.withValues(alpha: 0.1)
+                          : HudTheme.danger.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _connectionSuccess
+                            ? HudTheme.good
+                            : HudTheme.danger,
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Text(
+                      _connectionStatus!,
+                      style: TextStyle(
+                        color: _connectionSuccess
+                            ? HudTheme.good
+                            : HudTheme.danger,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 20),
+              ]),
+          SpeechSettings(widget.settingsService,
+              preview: widget.previewReadVoice),
           const ExpansionTile(
             tilePadding: EdgeInsets.zero,
             leading: Icon(Icons.verified_user_outlined),
@@ -491,11 +632,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: Text('Microphone, calendar and location'),
             children: [AccessChecklist()],
           ),
-          SwitchListTile(
+          _SettingSwitch(
               contentPadding: EdgeInsets.zero,
               title: const Text('Speak calendar events'),
               subtitle: const Text(
-                  'Send event titles and times to your selected speech provider when asked.'),
+                  'Read events aloud using your chosen voice service.'),
               value: _speakAgenda,
               onChanged: (v) async {
                 setState(() => _speakAgenda = v);
@@ -503,12 +644,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     .setBool('speakAgenda', v);
               }),
           const GmailSettings(),
-          SpeechSettings(widget.settingsService,
-              preview: widget.previewReadVoice),
-          SwitchListTile(
+          _SettingSwitch(
               contentPadding: EdgeInsets.zero,
               title: const Text('Animation sounds'),
-              subtitle: const Text('Reactor, full power and hologram shutdown'),
+              subtitle:
+                  const Text('Play sounds as the suit appears and closes.'),
               value: _hudSounds,
               onChanged: (v) async {
                 setState(() => _hudSounds = v);
@@ -516,125 +656,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     .setBool('hudSounds', v);
               }),
           const SizedBox(height: 16),
-          // Section: Provider Selection
-          _buildSectionHeader('AI PROVIDER'),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: HudTheme.bgRaised,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: HudTheme.borderSubtle),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _provider,
-                dropdownColor: HudTheme.bgRaised,
-                isExpanded: true,
-                items: [
-                  for (final p in kChatProviders)
-                    DropdownMenuItem(value: p.id, child: Text(p.label)),
-                ],
-                onChanged: (val) async {
-                  if (val == null || val == _provider) return;
-                  setState(() => _ready = false);
-                  final cfg = widget.settingsService;
-                  final chosen = providerById(val);
-                  await cfg.setProvider(val);
-                  await cfg.setBaseUrl(chosen.baseUrl);
-                  await cfg.setModel(chosen.defaultModel);
-                  await cfg.setExtraFields(chosen.extraFields);
-                  if (mounted) await _loadSettings();
-                },
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Section: API Key
-          _buildSectionHeader('ACCESS KEY'),
-          TextField(
-            controller: _apiKeyCtl,
-            obscureText: _obscureApiKey,
-            autocorrect: false,
-            enableSuggestions: false,
-            onChanged: widget.settingsService.setApiKey,
-            decoration: InputDecoration(
-              labelText: 'API Key',
-              hintText: 'Provider API key',
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscureApiKey ? Icons.visibility_off : Icons.visibility,
-                  color: HudTheme.cyan,
-                  size: 20,
-                ),
-                onPressed: () =>
-                    setState(() => _obscureApiKey = !_obscureApiKey),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(spacing: 10, children: [
-            if (providerById(_provider).keyUrl.isNotEmpty)
-              TextButton.icon(
-                  icon: const Icon(Icons.open_in_new, size: 16),
-                  onPressed: () => _openKeyPage(providerById(_provider).keyUrl),
-                  label: Text(
-                      'Get ${providerById(_provider).label.split(" (").first} key')),
-          ]),
-          const SizedBox(height: 12),
-
-          // The endpoint is the app's job, not the operator's: a preset already
-          // knows where to call, so only Custom asks for a URL.
-          if (providerById(_provider).isCustom)
-            TextField(
-              controller: _baseUrlCtl,
-              onChanged: (_) => _saveSettings(),
-              decoration: const InputDecoration(
-                labelText: 'Base URL',
-                helperText: 'Any OpenAI-compatible /chat/completions endpoint',
-              ),
-            ),
-          const SizedBox(height: 12),
-
-          // Test Connection button
-          ElevatedButton.icon(
-            onPressed: _testingConnection ? null : _testConnection,
-            icon: _testingConnection
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: HudTheme.cyan),
-                  )
-                : const Icon(Icons.cable, size: 18),
-            label: Text(_testingConnection ? 'TESTING...' : 'TEST CONNECTION'),
-          ),
-          if (_connectionStatus != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: _connectionSuccess
-                    ? HudTheme.good.withValues(alpha: 0.1)
-                    : HudTheme.danger.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: _connectionSuccess ? HudTheme.good : HudTheme.danger,
-                  width: 0.8,
-                ),
-              ),
-              child: Text(
-                _connectionStatus!,
-                style: TextStyle(
-                  color: _connectionSuccess ? HudTheme.good : HudTheme.danger,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 20),
-
-          _buildSectionHeader('SPEECH & ADDRESS'),
+          _buildSectionHeader('VOICE & LANGUAGE'),
           Text('Voice volume   ${(_gain * 100).round()}%'),
           Slider(
               value: _gain,
@@ -645,7 +667,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (v) => setState(() => _gain = v),
               onChangeEnd: widget.settingsService.setVolume),
           if (_gain > 1)
-            const Text('Boost applies to PCM playback. Loud peaks are limited.',
+            const Text('Volume boost is on. Loud peaks are limited.',
                 style: TextStyle(fontSize: 12, color: HudTheme.orange)),
           Text('Speaking rate   ${_pace.toStringAsFixed(2)}×'),
           Slider(
@@ -657,6 +679,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChangeEnd: widget.settingsService.setSpeechSpeed),
           DropdownButtonFormField<String>(
               initialValue: _sttLangCtl.text,
+              isExpanded: true,
               decoration: const InputDecoration(
                   labelText: 'Listening and speaking language'),
               items: [
@@ -723,13 +746,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: Text('Open directions or a map in Google Maps.')),
             ],
           ),
-          _buildSectionHeader('VOICE CONFIGURATION'),
-          SwitchListTile(
+
+          _SettingSwitch(
             contentPadding: EdgeInsets.zero,
             title: const Text('Speak replies',
                 style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
-            subtitle: const Text(
-                'Your selected voice speaks replies, including permission status. If unavailable, show text only.',
+            subtitle: const Text('Read answers aloud, including tool results.',
                 style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
             value: _speakReplies,
             activeThumbColor: HudTheme.cyan,
@@ -739,12 +761,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
           const SizedBox(height: 8),
-          SwitchListTile(
+          _SettingSwitch(
             contentPadding: EdgeInsets.zero,
             title: const Text('Prefer offline recognition',
                 style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
             subtitle: const Text(
-              'On-device recognition keeps audio on the phone; otherwise Android may send audio to Google speech service.',
+              'When available, keep your microphone audio on this phone.',
               style: TextStyle(color: HudTheme.textSecondary, fontSize: 12),
             ),
             value: _preferOfflineRecognition,
@@ -759,9 +781,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               tilePadding: EdgeInsets.zero,
               leading: const Icon(Icons.tune),
               title: const Text('Advanced settings'),
-              subtitle:
-                  const Text('AI models, reply style and Fish usage limits'),
+              subtitle: const Text('AI models, voice IDs and usage limits'),
               children: [
+                _buildSectionHeader('CLOUD VOICES'),
+                AdvancedVoices(widget.settingsService),
+                const SizedBox(height: 22),
                 // Section: Model Configuration
                 _buildSectionHeader('MODEL CONFIGURATION'),
                 Row(
@@ -924,8 +948,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 20),
 
                 // Section: Persona / System Prompt
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
                   children: [
                     _buildSectionHeader('PERSONALITY'),
                     TextButton(
@@ -1059,4 +1083,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+}
+
+class _SettingSwitch extends StatelessWidget {
+  const _SettingSwitch(
+      {required this.title,
+      required this.subtitle,
+      required this.value,
+      required this.onChanged,
+      this.contentPadding = EdgeInsets.zero,
+      this.activeThumbColor});
+  final Widget title, subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final EdgeInsets contentPadding;
+  final Color? activeThumbColor;
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+      child: InkWell(
+          onTap: () => onChanged(!value),
+          child: Padding(
+              padding:
+                  contentPadding.add(const EdgeInsets.symmetric(vertical: 12)),
+              child: Row(children: [
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      DefaultTextStyle.merge(
+                          style: const TextStyle(fontSize: 16), child: title),
+                      const SizedBox(height: 4),
+                      DefaultTextStyle.merge(
+                          style: const TextStyle(
+                              fontSize: 13,
+                              height: 1.35,
+                              color: HudTheme.textSecondary),
+                          child: subtitle),
+                    ])),
+                const SizedBox(width: 16),
+                Switch(
+                    value: value,
+                    onChanged: onChanged,
+                    activeThumbColor: activeThumbColor)
+              ]))));
 }

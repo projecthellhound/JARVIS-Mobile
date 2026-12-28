@@ -15,26 +15,31 @@ class HudSounds {
     private val rate = 24000
     @Volatile private var generation = 0
 
-    // A fast attack, short resonant tail and faint inharmonic overtone.
-    private fun pulse(from: Double, to: Double, ms: Int, gain: Double) =
+    // Short metallic pulses with a bright upper partial and a softer body
+    // for phone speakers. Synthesize once, in memory, without soundtrack audio.
+    private fun chirp(low: Double, high: Double, ms: Int, level: Double, decay: Double = 2.2) =
         ShortArray(ms * rate / 1000) { i ->
             val t = i.toDouble() / rate
             val u = t * 1000 / ms
-            val phase = 2 * PI * t * (from + (to - from) * u / 2)
-            val env = (1 - exp(-t * 660)) * exp(-3.8 * u) * minOf(1.0, (1-u)*15)
-            (env * gain * (sin(phase) + .23 * sin(phase * 1.506) +
-                .12 * sin(phase * 2.018))).toInt().toShort()
+            val phase = 2 * PI * t * (low + (high - low) * u / 2)
+            val env = (1 - exp(-t * 950)) * exp(-decay * u) * minOf(1.0, (1-u)*12)
+            val wave = sin(phase) + .58 * sin(phase * 2.008) + .23 * sin(phase * .503)
+            (env * level * wave).toInt().toShort()
         }
 
+    private fun gap(ms: Int) = ShortArray(rate * ms / 1000)
     private val cues by lazy {
-        val gap = ShortArray(rate * 18 / 1000)
         mapOf(
-            "scan" to (pulse(1680.0, 2540.0, 75, 4300.0) + gap +
-                pulse(2740.0, 2610.0, 150, 3450.0)),
-            "ready" to (pulse(2050.0, 2090.0, 88, 3500.0) + gap +
-                pulse(3050.0, 3020.0, 100, 3000.0) + gap +
-                pulse(2680.0, 2690.0, 185, 3200.0)),
-            "close" to pulse(2480.0, 230.0, 235, 4800.0)
+            "scan" to (chirp(1850.0, 2400.0, 60, 3500.0) + gap(27) +
+                chirp(2740.0, 2750.0, 125, 5800.0) + gap(16) +
+                chirp(2850.0, 2780.0, 125, 3200.0)),
+            // The ring settles first, followed by two distinct confirmation ticks.
+            "ready" to (chirp(2080.0, 2220.0, 220, 2800.0) + gap(360) +
+                chirp(2790.0, 2780.0, 118, 3500.0) + gap(125) +
+                chirp(2750.0, 2720.0, 115, 5100.0) + gap(27) +
+                chirp(3500.0, 3450.0, 145, 3900.0)),
+            "close" to (chirp(2750.0, 2740.0, 48, 5900.0) +
+                chirp(2980.0, 360.0, 146, 6100.0, 1.45))
         )
     }
 

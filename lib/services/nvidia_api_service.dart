@@ -82,12 +82,18 @@ class NvidiaApiService {
       });
     }
 
-    // 2. Trim history to last N turns (user/assistant pairs)
-    final recent = messages.length > maxTurns * 2
-        ? messages.sublist(messages.length - maxTurns * 2)
-        : messages;
-
-    for (final m in recent) {
+    // Count actual user turns. Starting on an orphaned assistant answer
+    // can anchor a new request to an unrelated or interrupted conversation.
+    final history = messages.where((m) => !m.interrupted).toList();
+    var first = 0;
+    var turns = 0;
+    for (int i = history.length - 1; i >= 0; i--) {
+      if (history[i].role == 'user' && ++turns >= maxTurns) {
+        first = i;
+        break;
+      }
+    }
+    for (final m in history.skip(first)) {
       payloadMessages.add({
         'role': m.role,
         'content': m.contextText,
@@ -107,6 +113,7 @@ class NvidiaApiService {
     if (extraFieldsJson.trim().isNotEmpty) {
       try {
         final extra = jsonDecode(extraFieldsJson) as Map<String, dynamic>;
+        extra.remove('messages');
         body.addAll(extra);
       } catch (_) {
         // Silently skip malformed JSON

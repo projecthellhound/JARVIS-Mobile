@@ -442,7 +442,30 @@ class _ChatScreenState extends State<ChatScreen>
     _voiceService.setState(VoiceState.thinking);
     List<SearchHit> hits = [];
     ToolResult? result;
-    if (tool.kind == 'gmail') {
+    if (tool.kind == 'identity') {
+      final corrected = _messages.reversed
+          .skip(1)
+          .take(1)
+          .any((m) => m.contextText.startsWith('[Earlier reply'));
+      result = card(
+          'Jarvis',
+          switch (locale.split('-').first) {
+            'ta' =>
+              'நான் ஜார்விஸ், உங்கள் தனிப்பட்ட ஏஐ உதவியாளர். என்ன செய்யலாம்?',
+            'ml' =>
+              'ഞാൻ ജാർവിസ്, നിങ്ങളുടെ സ്വന്തം എഐ സഹായി. എന്താണ് ചെയ്യേണ്ടത്?',
+            _ => corrected
+                ? 'I’m Jarvis, your personal AI assistant. I confused my name with the model behind me earlier. My mistake.'
+                : 'I’m Jarvis, your personal AI assistant. What’s on your mind?'
+          });
+    } else if (tool.kind == 'abilities') {
+      result = card('Jarvis',
+          'I can check your schedule, look up the weather, search the web or help you plan something. Try asking me what’s on your calendar today.');
+    } else if (tool.kind == 'backend') {
+      final provider = providerById(await widget.settingsService.getProvider());
+      result = card('Jarvis',
+          'I’m Jarvis. Your current AI provider is ${provider.label}.');
+    } else if (tool.kind == 'gmail') {
       result = await _inbox(tool, turn);
     } else if (tool.kind == 'search') {
       hits = await SpokenSearch.find(tool.query);
@@ -497,7 +520,9 @@ class _ChatScreenState extends State<ChatScreen>
       _messages.add(ChatMessage(
           role: 'assistant',
           content: answer.text,
-          tool: tool.kind,
+          tool: const {'identity', 'abilities', 'backend'}.contains(tool.kind)
+              ? null
+              : tool.kind,
           sources: links));
       _isStreaming = false;
     });
@@ -512,6 +537,11 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _sendUserQuery(String text, {bool isVoice = false}) async {
     if (text.isEmpty || _isStreaming) return;
+    final direct = TaskRouter.directQuestion(text);
+    if (direct != null) {
+      setState(() => _isStreaming = true);
+      return _runTool(direct, text);
+    }
 
     final apiKey = await widget.settingsService.getApiKey();
     if (!mounted) return;
@@ -1080,7 +1110,7 @@ class _ChatScreenState extends State<ChatScreen>
                     TextButton.icon(
                         onPressed: _settings,
                         icon: const Icon(Icons.key),
-                        label: const Text('Connect model and voice')),
+                        label: const Text('Add your AI key')),
 
                   // Bottom control area (voice-first or keyboard)
                   _voiceMode
@@ -1395,35 +1425,6 @@ class _ChatScreenState extends State<ChatScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!isUser && msg.modelTier != null) ...[
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: msg.modelTier == 'deep'
-                      ? HudTheme.orange.withValues(alpha: 0.15)
-                      : HudTheme.cyan.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: msg.modelTier == 'deep'
-                        ? HudTheme.orange
-                        : HudTheme.cyan,
-                    width: 0.6,
-                  ),
-                ),
-                child: Text(
-                  msg.modelTier == 'deep' ? '🧠 DEEP' : '⚡ FAST',
-                  style: TextStyle(
-                    color: msg.modelTier == 'deep'
-                        ? HudTheme.orange
-                        : HudTheme.cyan,
-                    fontSize: 9,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-              ),
-            ],
             if (msg.tool != null)
               Padding(
                   padding: const EdgeInsets.only(bottom: 6),

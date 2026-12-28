@@ -111,7 +111,7 @@ class Amber extends CustomPainter {
       c.drawPoints(ui.PointMode.points, dots, pen(.58, 2.25));
     }
     c.restore();
-    if (b > .85 && k < 1) {
+    if (b > .85 && k < 1 && (b <= 2.48 || b >= 6.04)) {
       c.save();
       c.scale(ease((b - .85) * 1.95) *
           (1 - k) *
@@ -221,28 +221,14 @@ class Amber extends CustomPainter {
                 color: Color(0xffffdb92))),
         textDirection: TextDirection.ltr)
       ..layout();
-    final dots = <Offset>[];
-    for (int i = -70; i < 70; i += 3) {
-      final v = ease((t - 2.48 + .1 * sin(i * 7)) / 2.18) *
-          (1 - ease((t - 5.62 + .12 * cos(i * 9)) / .42));
-      final x = (3 + (1 - v) * 9) * sin(i * 19 + t * 4);
-      c.save();
-      c.clipRect(Rect.fromLTWH(-360 + x, i.toDouble(), 720 * v, 2.5));
-      text.paint(c, Offset(x - text.width / 2, -text.height / 2));
-      c.restore();
-      for (int j = 0; j < 14; j++) {
-        final s = i * 23 + j * 41.0;
-        dots.add(Offset(x - 320 + 320 * v * (1 + sin(s)),
-            i + (1 - v) * 125 * cos(s + t * 3)));
-      }
-    }
-    c.drawPoints(
-        ui.PointMode.points,
-        dots,
-        Paint()
-          ..color = amber.withValues(
-              alpha: ease((t - 2.48) * 4) * ease((6.04 - t) * 4) * .8)
-          ..strokeWidth = 3);
+    final reveal = ease((t - 2.48) / 1.42);
+    final fade = ease((6.04 - t) / .44);
+    c.save();
+    c.scale(.94 + .06 * reveal);
+    c.clipRect(Rect.fromLTWH(-text.width / 2, -text.height / 2,
+        text.width * reveal * fade, text.height));
+    text.paint(c, Offset(-text.width / 2, -text.height / 2));
+    c.restore();
     text.dispose();
   }
 }

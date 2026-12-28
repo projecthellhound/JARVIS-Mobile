@@ -31,13 +31,25 @@ class HudTheme {
   static const Color textMuted = Color(0xFF55595E); // --text-muted
 
   // Borders
-  static const Color borderSubtle = Color(0x14FFFFFF); // rgba(255, 255, 255, 0.08)
-  static const Color borderActive = Color(0x4DFF9D2E); // rgba(0, 240, 255, 0.30)
-  static const Color borderOrange = Color(0x4DFF9D2E); // rgba(255, 157, 46, 0.30)
+  static const Color borderSubtle =
+      Color(0x14FFFFFF); // rgba(255, 255, 255, 0.08)
+  static const Color borderActive =
+      Color(0x4DFF9D2E); // rgba(0, 240, 255, 0.30)
+  static const Color borderOrange =
+      Color(0x4DFF9D2E); // rgba(255, 157, 46, 0.30)
 
   static ThemeData get themeData {
     return ThemeData(
       brightness: Brightness.dark,
+      splashColor: cyanDim,
+      highlightColor: cyanDim,
+      canvasColor: bg0,
+      dividerColor: borderSubtle,
+      switchTheme: SwitchThemeData(
+          trackColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected) ? orangeDim : bgSubtle),
+          thumbColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected) ? orange : textSecondary)),
       scaffoldBackgroundColor: bg0,
       primaryColor: cyan,
       colorScheme: const ColorScheme.dark(
@@ -50,7 +62,9 @@ class HudTheme {
         onSurface: textPrimary,
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: bg1,
+        backgroundColor: bg0,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
         elevation: 0,
         centerTitle: true,
         iconTheme: IconThemeData(color: cyan),
@@ -63,6 +77,7 @@ class HudTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
+        helperMaxLines: 4,
         fillColor: bgRaised,
         labelStyle: const TextStyle(color: textSecondary, fontSize: 13),
         helperStyle: const TextStyle(color: textMuted, fontSize: 11),

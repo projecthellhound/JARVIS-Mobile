@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.5.4-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.6.0-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,10 +41,9 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-Open **Settings → Advanced settings** for model selection, routing, reply style and usage limits. For English cloud speech, choose **Speech provider → Fish Audio** and pick a free or paid model. Free models use their standard speed. Jarvis never switches to paid speech automatically.
+Start with one AI key and the voices already installed on your phone. Choose a voice in **Settings → Speech provider**. Fish models and custom voice IDs are under **Advanced settings**.
 
-Preview voices before selecting a Speech Aloud voice for English, Tamil and Malayalam under **Settings → Speech provider**. Tap play to compare voices without changing your selection. Tap a row to keep it. On Android 10 and later, **Save 10 English samples** writes up to ten WAV files to **Downloads → Jarvis Voices**. The available voices depend on your Android speech engine.
-
+Jarvis now distinguishes its name from the AI provider, keeps follow-ups together and reads local replies in longer phrases. The briefing has a cleaner title and new hologram sounds.
 
 [Connect Gmail](GMAIL.md)
 
@@ -98,8 +97,8 @@ To share a downloaded APK, open **Downloads**, select the APK and tap **Share**.
 
 ### Connect your keys
 
-1. Review the optional permissions or select **Continue to Jarvis** to decide later. Open **Settings** using the gear icon in the upper right and pick your hosted model provider (**NVIDIA NIM** is the default).
-2. Add your model key. For offline speech, use **Install Android voice data** to download voices, then select a voice for each language in Jarvis. No voice API key is required.
+1. Pick a provider and enter its API key on the welcome screen. You can also choose **Set up later** and open **Settings → AI connection**.
+2. Select **Start chatting**. Local voices need no voice API key. To change them or install more, open **Settings → Speech provider**. Review optional permissions in **Settings → Permissions**.
 3. Grant microphone permission when prompted. Hold the mic button to speak, release to send, or slide up to cancel. Hold again during playback to interrupt.
 
 <details>

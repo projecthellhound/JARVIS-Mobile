@@ -681,7 +681,8 @@ class VoiceService {
 
     try {
       _pace = await _settingsService.getSpeechSpeed();
-      await for (final raw in _bufferStreamIntoSpeechChunks(input)) {
+      await for (final raw
+          in _bufferStreamIntoSpeechChunks(input, wholeSentences: true)) {
         if (stale()) return;
         final clean = sanitizeTextForSpeech(raw);
         if (clean.isEmpty) continue;
@@ -1031,8 +1032,8 @@ class VoiceService {
   }
 
   /// Buffers streamed tokens into complete sentence and clause chunks.
-  Stream<String> _bufferStreamIntoSpeechChunks(
-      Stream<String> tokenStream) async* {
+  Stream<String> _bufferStreamIntoSpeechChunks(Stream<String> tokenStream,
+      {bool wholeSentences = false}) async* {
     var buffer = '';
     var sentCount = 0;
 
@@ -1054,7 +1055,7 @@ class VoiceService {
 
         // Check clause boundary if buffer has grown
         final clauseCut = findClauseBoundary(buffer, sentCount: sentCount);
-        if (clauseCut > 0 && buffer.length > 30) {
+        if (!wholeSentences && clauseCut > 0 && buffer.length > 30) {
           final chunk = buffer.substring(0, clauseCut).trim();
           buffer = buffer.substring(clauseCut).trimLeft();
           if (chunk.isNotEmpty) {

@@ -26,9 +26,8 @@ class _SpeechSettingsState extends State<SpeechSettings>
     'eleven': 'ElevenLabs',
     'fish': 'Fish Audio'
   };
-  final key = TextEditingController(), voice = TextEditingController();
-  final fishKey = TextEditingController(), fishVoice = TextEditingController();
-  String fishModel = kDefaultFishModel;
+  final key = TextEditingController();
+  final fishKey = TextEditingController();
   final selected = <String, String>{};
   List<Map<String, String>>? voices;
   String provider = 'offline';
@@ -54,20 +53,14 @@ class _SpeechSettingsState extends State<SpeechSettings>
       for (final lang in labels.keys)
         lang: await widget.settings.playbackVoice(lang)
     };
-    final model = await widget.settings.getFishModel();
     final api = await widget.settings.getFishApiKey();
-    final reference = await widget.settings.getFishVoiceId();
     final secret = await widget.settings.elevenKey();
-    final id = await widget.settings.elevenVoice();
     if (!mounted) return;
     setState(() {
       provider = choice;
-      fishModel = model;
       fishKey.text = api;
-      fishVoice.text = reference;
       selected.addAll(saved);
       key.text = secret;
-      voice.text = id;
     });
   }
 
@@ -159,7 +152,7 @@ class _SpeechSettingsState extends State<SpeechSettings>
                   ? 'Jarvis choice · ${choices.length} options'
                   : value.isEmpty
                       ? 'Android default · ${choices.length} options'
-                      : value),
+                      : 'Voice ${(choices.indexWhere((v) => v["name"] == value) + 1).toString().padLeft(2, "0")} · ${choices.firstWhere((v) => v["name"] == value)["region"]}'),
       trailing: const Icon(Icons.chevron_right),
       enabled: choices.isNotEmpty,
       onTap: () => pick(lang),
@@ -170,9 +163,7 @@ class _SpeechSettingsState extends State<SpeechSettings>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     fishKey.dispose();
-    fishVoice.dispose();
     key.dispose();
-    voice.dispose();
     super.dispose();
   }
 
@@ -212,14 +203,6 @@ class _SpeechSettingsState extends State<SpeechSettings>
                   decoration:
                       const InputDecoration(labelText: 'ElevenLabs API key'),
                   onChanged: widget.settings.setElevenKey),
-              TextField(
-                  controller: voice,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                      labelText: 'Voice ID (optional)',
-                      helperText: 'Blank uses Eldrin · British baritone'),
-                  onChanged: widget.settings.setElevenVoice),
               TextButton(
                   onPressed: () => launchUrl(
                       Uri.parse('https://elevenlabs.io/app/settings/api-keys'),
@@ -227,33 +210,10 @@ class _SpeechSettingsState extends State<SpeechSettings>
                   child: const Text('Get ElevenLabs key')),
             ],
             if (provider == 'fish') ...[
-              DropdownButtonFormField<String>(
-                  initialValue: fishModel,
-                  isExpanded: true,
-                  decoration:
-                      const InputDecoration(labelText: 'Fish model · English'),
-                  items: [
-                    const DropdownMenuItem(
-                        value: kDefaultFishModel,
-                        child: Text('S3 Pro Free · Limited usage')),
-                    const DropdownMenuItem(
-                        value: 's2.1-pro-free',
-                        child: Text('S2.1 Pro Free · Legacy')),
-                    const DropdownMenuItem(
-                        value: 's3-pro', child: Text('S3 Pro · Paid')),
-                    if (!{kDefaultFishModel, 's3-pro', 's2.1-pro-free'}
-                        .contains(fishModel))
-                      DropdownMenuItem(
-                          value: fishModel, child: Text(fishModel)),
-                  ],
-                  onChanged: (v) async {
-                    if (v == null) return;
-                    await widget.settings.setFishModel(v);
-                    if (mounted) setState(() => fishModel = v);
-                  }),
-              Text(fishModel.endsWith('-free')
-                  ? 'Free for testing within Fish limits. Uses the standard speed. If unavailable, Jarvis uses local speech.'
-                  : 'This cloud model may charge your Fish account.'),
+              const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                      'Jarvis uses your saved Fish voice. Change the voice or free and paid models in Advanced settings.')),
               TextField(
                   controller: fishKey,
                   obscureText: true,
@@ -262,14 +222,6 @@ class _SpeechSettingsState extends State<SpeechSettings>
                   decoration:
                       const InputDecoration(labelText: 'Fish Audio API key'),
                   onChanged: widget.settings.setFishApiKey),
-              TextField(
-                  controller: fishVoice,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                      labelText: 'Fish voice ID',
-                      helperText: 'Clear to use the default voice'),
-                  onChanged: widget.settings.setFishVoiceId),
               TextButton(
                   onPressed: () => launchUrl(
                       Uri.parse('https://fish.audio/app/developers/api-keys/'),
@@ -433,5 +385,98 @@ class _VoicePickerState extends State<VoicePicker> {
                         );
                       })),
             ])));
+  }
+}
+
+class AdvancedVoices extends StatefulWidget {
+  const AdvancedVoices(this.settings, {super.key});
+  final SettingsService settings;
+  @override
+  State<AdvancedVoices> createState() => _AdvancedVoicesState();
+}
+
+class _AdvancedVoicesState extends State<AdvancedVoices> {
+  final fishVoice = TextEditingController(), voice = TextEditingController();
+  String fishModel = kDefaultFishModel;
+  bool ready = false;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final model = await widget.settings.getFishModel();
+    final reference = await widget.settings.getFishVoiceId();
+    final id = await widget.settings.elevenVoice();
+    if (!mounted) return;
+    setState(() {
+      fishModel = model;
+      fishVoice.text = reference == kDefaultFishVoiceId ? '' : reference;
+      voice.text = id;
+      ready = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    fishVoice.dispose();
+    voice.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!ready) return const LinearProgressIndicator();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      DropdownButtonFormField<String>(
+          initialValue: fishModel,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Fish model · English'),
+          items: [
+            const DropdownMenuItem(
+                value: kDefaultFishModel,
+                child: Text('S3 Pro Free · Limited usage')),
+            const DropdownMenuItem(
+                value: 's2.1-pro-free', child: Text('S2.1 Pro Free · Legacy')),
+            const DropdownMenuItem(
+                value: 's3-pro', child: Text('S3 Pro · Paid')),
+            if (!{kDefaultFishModel, 's3-pro', 's2.1-pro-free'}
+                .contains(fishModel))
+              DropdownMenuItem(value: fishModel, child: Text(fishModel)),
+          ],
+          onChanged: (v) async {
+            if (v == null) return;
+            await widget.settings.setFishModel(v);
+            if (mounted) setState(() => fishModel = v);
+          }),
+      Text(fishModel.endsWith('-free')
+          ? 'Free for testing within Fish limits. Uses the standard speed. If unavailable, Jarvis uses local speech.'
+          : 'This cloud model may charge your Fish account.'),
+      const SizedBox(height: 16),
+      TextField(
+          controller: fishVoice,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+              labelText: 'Fish voice ID (optional)',
+              hintText: 'Jarvis',
+              helperText: 'Clear to use the default voice'),
+          onChanged: widget.settings.setFishVoiceId),
+      TextButton(
+          onPressed: () async {
+            fishVoice.clear();
+            await widget.settings.setFishVoiceId('');
+          },
+          child: const Text('Restore Jarvis voice')),
+      TextField(
+          controller: voice,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+              labelText: 'ElevenLabs voice ID (optional)',
+              helperText: 'Blank uses Eldrin · British baritone'),
+          onChanged: widget.settings.setElevenVoice),
+    ]);
   }
 }
