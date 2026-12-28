@@ -90,7 +90,7 @@ class NvidiaApiService {
     for (final m in recent) {
       payloadMessages.add({
         'role': m.role,
-        'content': m.content,
+        'content': m.contextText,
       });
     }
 

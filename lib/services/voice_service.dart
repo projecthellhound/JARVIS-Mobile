@@ -1,3 +1,5 @@
+import 'studio_speech.dart';
+import 'package:http/http.dart' as http;
 import 'dart:async';
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
@@ -392,7 +394,9 @@ class VoiceService {
     _isHolding = false;
   }
 
-  void _warmupFishConnection() {
+  http.Client? _studioClient;
+  void _warmupFishConnection() async {
+    if (await _settingsService.studioPort() != null || _disposed) return;
     _settingsService.getFishApiKey().then((key) {
       if (key.trim().isNotEmpty) {
         _fishAudioService.warmup(apiKey: key.trim());
@@ -535,6 +539,7 @@ class VoiceService {
     // reply; the request itself kept running, kept the connection busy, and on
     // the free tier still counted against the character cap.
     try {
+      _studioClient?.close();
       _fishAudioService.abortInFlight();
     } catch (_) {}
     try {
@@ -662,6 +667,39 @@ class VoiceService {
     setState(VoiceState.thinking);
 
     _pcmPlayer.gain = await _settingsService.getVolume();
+    final port = await _settingsService.studioPort();
+    if (currentGen != _playbackGeneration) return;
+    if (port != null) {
+      final client = http.Client();
+      _studioClient = client;
+      try {
+        final token = await _settingsService.studioToken();
+        _pace = await _settingsService.getSpeechSpeed();
+        await for (final raw in _bufferStreamIntoSpeechChunks(textStream)) {
+          if (currentGen != _playbackGeneration) break;
+          final clean = sanitizeTextForSpeech(raw);
+          if (clean.isEmpty) continue;
+          final bytes =
+              await StudioSpeech.generate(client, port, token, clean, _pace)
+                  .timeout(const Duration(seconds: 60));
+          if (currentGen != _playbackGeneration) break;
+          setState(VoiceState.speaking);
+          await _playAudioBytes(bytes);
+        }
+      } catch (_) {
+        if (currentGen == _playbackGeneration) {
+          onNotice?.call(
+              'VoiceStudio unavailable. Check the phone server, port and current token.');
+        }
+      } finally {
+        client.close();
+        if (identical(_studioClient, client)) _studioClient = null;
+        if (currentGen == _playbackGeneration && !_disposed && !_isHolding) {
+          setState(VoiceState.idle);
+        }
+      }
+      return;
+    }
     final fishKey = await _settingsService.getFishApiKey();
     final voiceId = await _settingsService.getFishVoiceId();
     final fishModel = await _settingsService.getFishModel();

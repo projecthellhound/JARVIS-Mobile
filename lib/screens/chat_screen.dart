@@ -55,15 +55,7 @@ class _ChatScreenState extends State<ChatScreen>
   double _scaleOrigin = 1;
   bool _soundsEnabled = false;
   int _nextCue = 0;
-  static const _sequence = [
-    (480, 'start'),
-    (2480, 'lock'),
-    (6040, 'rise'),
-    (8700, 'tick'),
-    (9200, 'tick'),
-    (11600, 'tick'),
-    (14100, 'lock')
-  ];
+  static const _sequence = [(9090, 'tick'), (11580, 'tick')];
 
   Future<void> _loadSounds() async {
     final prefs = await SharedPreferences.getInstance();
@@ -91,7 +83,7 @@ class _ChatScreenState extends State<ChatScreen>
     final elapsed = _clock.lastElapsedDuration?.inMilliseconds ?? 0;
     while (_nextCue < _sequence.length && elapsed >= _sequence[_nextCue].$1) {
       final (at, name) = _sequence[_nextCue++];
-      if (elapsed - at < 160 && (at < 8780 ? !_boot.isCompleted : _demo)) {
+      if (elapsed - at < 160 && _demo && _suit.value == 0) {
         _cue(name);
       }
     }
@@ -107,7 +99,6 @@ class _ChatScreenState extends State<ChatScreen>
   Phase? flash;
   Timer? timer;
   void signal(Phase p) {
-    if (p == Phase.error) _cue("error");
     timer?.cancel();
     setState(() => flash = p);
     timer = Timer(const Duration(milliseconds: 950), () {
@@ -184,6 +175,7 @@ class _ChatScreenState extends State<ChatScreen>
 
     unawaited(_loadSounds());
     _suit.addStatusListener((status) {
+      if (!_demo) return;
       if (status == AnimationStatus.forward) _cue('scan');
       if (status == AnimationStatus.completed) _cue('ready');
       if (status == AnimationStatus.reverse) _cue('close');
@@ -240,7 +232,7 @@ class _ChatScreenState extends State<ChatScreen>
     _voiceService.stateNotifier.removeListener(_systemsCue);
     debugPrint('[Jarvis] systems audio started, assembling suit');
     _suit.forward(from: 0);
-    _dismissSuit = Timer(const Duration(milliseconds: 3800), () {
+    _dismissSuit = Timer(const Duration(milliseconds: 3370), () {
       if (!mounted || !_demo) return;
       _suit.reverse();
       _endDemo();
@@ -299,13 +291,14 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   Future<void> _loadHistory() async {
+    final turn = _turnId;
     final history = await widget.settingsService.getHistory();
-    if (!mounted) return;
+    if (!mounted || turn != _turnId || _messages.isNotEmpty) return;
     setState(() {
       _messages.clear();
       _messages.addAll(history);
     });
-    _scrollToBottom();
+    _scrollToBottom(force: true);
   }
 
   void _scrollToBottom({bool force = false}) {
@@ -327,8 +320,6 @@ class _ChatScreenState extends State<ChatScreen>
     _inputCtl.clear();
     await _sendUserQuery(text, isVoice: false);
   }
-
-  AssistantTool? _previousTask;
 
   Future<bool> _confirm(String title, String explanation, String label) async =>
       await showDialog<bool>(
@@ -392,7 +383,7 @@ class _ChatScreenState extends State<ChatScreen>
     }
   }
 
-  Future<void> _runTool(AssistantTool tool) async {
+  Future<void> _runTool(AssistantTool tool, String request) async {
     final turn = ++_turnId;
     _briefPending = false;
     await _voiceService.stopPlayback();
@@ -401,7 +392,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (tool.kind == 'gmail') {
       final ok = await _confirm(
           'Summarize Gmail?',
-          'Read up to five ${tool.query} inbox previews and send their sender, subject and snippet to your selected model? If speech is on, Fish Audio receives the summary. No messages will be changed.',
+          'Read up to five ${tool.query} inbox previews and send their sender, subject and snippet to your selected model? If speech is on, your speech provider receives the summary. No messages will be changed.',
           'Summarize');
       if (!ok || !mounted || turn != _turnId) return;
     }
@@ -430,7 +421,7 @@ class _ChatScreenState extends State<ChatScreen>
       if (prefs.getBool('speakAgenda') != true) {
         speakPrivate = await _confirm(
             'Speak your schedule?',
-            'Send event titles and times to Fish Audio for your Jarvis voice on calendar requests? Cancel to show text only. Change this in Settings.',
+            'Send event titles and times to the selected speech provider for your Jarvis voice on calendar requests? Cancel to show text only. Change this in Settings.',
             'Allow speech');
         if (!mounted || turn != _turnId) return;
         if (speakPrivate) await prefs.setBool('speakAgenda', true);
@@ -459,6 +450,12 @@ class _ChatScreenState extends State<ChatScreen>
     }
     final locale = await widget.settingsService.getSttLanguage();
     if (!mounted || turn != _turnId) return;
+    setState(() {
+      _messages.add(ChatMessage(role: 'user', content: request));
+      _isStreaming = true;
+      _streamBuffer = '';
+    });
+    _scrollToBottom(force: true);
     _voiceService.setState(VoiceState.thinking);
     List<SearchHit> hits = [];
     ToolResult? result;
@@ -496,68 +493,37 @@ class _ChatScreenState extends State<ChatScreen>
     }
     if (!mounted || turn != _turnId) return;
     _voiceService.setState(VoiceState.idle);
-    if (result == null) {
-      if (!_speakerMuted) {
-        unawaited(_voiceService.speakText(switch (tool.kind) {
-          'calculator' ||
-          'clock' ||
-          'phone settings' =>
-            'Opening ${tool.kind}.',
-          'calendar' => 'Opening your calendar.',
-          'event' => 'Review the event in Calendar and save it when ready.',
-          'navigate' => 'Opening directions.',
-          _ => 'Opening the map.'
-        }));
-      }
-      return;
-    }
-    final answer = result;
+    final answer = result ??
+        card(
+            'Device',
+            switch (tool.kind) {
+              'calculator' ||
+              'clock' ||
+              'phone settings' =>
+                'Opening ${tool.kind}.',
+              'calendar' => 'Opening your calendar.',
+              'event' => 'Review the event in Calendar and save it when ready.',
+              'navigate' => 'Opening directions.',
+              _ => 'Opening the map.'
+            });
+    final links = <String, String>{
+      if (answer.source != null) answer.title: answer.source.toString(),
+      for (final hit in hits) hit.title: hit.link.toString(),
+    };
+    setState(() {
+      _messages.add(ChatMessage(
+          role: 'assistant',
+          content: answer.text,
+          tool: tool.kind,
+          sources: links));
+      _isStreaming = false;
+    });
+    _scrollToBottom(force: true);
+    unawaited(widget.settingsService.saveHistory(List.of(_messages)));
     if (!_speakerMuted && speakPrivate) {
       unawaited(_voiceService.speakText(answer.text));
-    }
-    await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-                title: Text(answer.title),
-                scrollable: true,
-                content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SelectableText(answer.text),
-                      if (hits.isNotEmpty) const Divider(),
-                      for (final hit in hits)
-                        TextButton.icon(
-                            onPressed: () async {
-                              await _voiceService.stopPlayback();
-                              await launchUrl(hit.link,
-                                  mode: LaunchMode.externalApplication);
-                            },
-                            icon: const Icon(Icons.open_in_new, size: 16),
-                            label: Text(hit.title,
-                                maxLines: 2, overflow: TextOverflow.ellipsis)),
-                    ]),
-                actions: [
-                  if (answer.source != null)
-                    TextButton(
-                        onPressed: () async {
-                          if (!_speakerMuted) {
-                            await _voiceService.stopPlayback();
-                          }
-                          if (!await launchUrl(answer.source!,
-                                  mode: LaunchMode.externalApplication) &&
-                              mounted) {
-                            _voiceService.onNotice
-                                ?.call('Unable to open source.');
-                          }
-                        },
-                        child: const Text('Open source')),
-                  TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Close')),
-                ]));
-    if (mounted && turn == _turnId && !_speakerMuted) {
-      await _voiceService.stopPlayback();
+    } else if (_reveal.value < .5 && _voiceMode) {
+      _settleReveal(true);
     }
   }
 
@@ -592,7 +558,7 @@ class _ChatScreenState extends State<ChatScreen>
     AssistantTool? tool;
     try {
       tool = await TaskRouter.choose(
-          widget.settingsService, client, text, _previousTask);
+          widget.settingsService, client, text, _messages);
     } catch (_) {
       // A failed decision can only continue as chat, never as a device action.
     } finally {
@@ -600,11 +566,11 @@ class _ChatScreenState extends State<ChatScreen>
       client.dispose();
     }
     if (!mounted || turn != _turnId) return;
-    _previousTask = tool;
+
     _voiceService.setState(VoiceState.idle);
     if (tool != null) {
       setState(() => _isStreaming = false);
-      return _runTool(tool);
+      return _runTool(tool, text);
     }
     final baseUrl = await widget.settingsService.getBaseUrl();
     final nvidia = await widget.settingsService.getProvider() == 'nvidia';
@@ -933,7 +899,7 @@ class _ChatScreenState extends State<ChatScreen>
       _messages.clear();
       _streamBuffer = '';
     });
-    _previousTask = null;
+
     await widget.settingsService.clearHistory();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1127,7 +1093,7 @@ class _ChatScreenState extends State<ChatScreen>
                     TextButton.icon(
                         onPressed: _settings,
                         icon: const Icon(Icons.key),
-                        label: const Text('Connect provider and Fish Audio')),
+                        label: const Text('Connect model and voice')),
 
                   // Bottom control area (voice-first or keyboard)
                   _voiceMode
@@ -1404,7 +1370,7 @@ class _ChatScreenState extends State<ChatScreen>
       setState(() => _voiceMode = true);
     }
     if (open && _reveal.value < .5) _scrollToBottom(force: true);
-    _cue(open ? 'dock' : 'rise');
+
     _reveal.animateTo(
       open ? 1.0 : 0.0,
       duration: const Duration(milliseconds: 340),
@@ -1472,6 +1438,14 @@ class _ChatScreenState extends State<ChatScreen>
                 ),
               ),
             ],
+            if (msg.tool != null)
+              Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(msg.tool!.toUpperCase(),
+                      style: const TextStyle(
+                          color: HudTheme.cyan,
+                          fontSize: 10,
+                          letterSpacing: 1.2))),
             SelectableText.rich(
               _formatted(msg.content),
               style: const TextStyle(
@@ -1480,6 +1454,21 @@ class _ChatScreenState extends State<ChatScreen>
                 height: 1.4,
               ),
             ),
+            for (final link in msg.sources.entries)
+              TextButton.icon(
+                  onPressed: () async {
+                    final url = Uri.tryParse(link.value);
+                    if (url == null ||
+                        url.scheme != 'https' ||
+                        url.host.isEmpty) {
+                      return;
+                    }
+                    await _voiceService.stopPlayback();
+                    await launchUrl(url, mode: LaunchMode.externalApplication);
+                  },
+                  icon: const Icon(Icons.open_in_new, size: 14),
+                  label: Text(link.key,
+                      maxLines: 2, overflow: TextOverflow.ellipsis)),
           ],
         ),
       ),

@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.3.0-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.4.0-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,32 +41,9 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-**[Jarvis 1.3.0](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.3.0)**
+[Jarvis 1.4.0](https://github.com/projecthellhound/JARVIS-Mobile/releases/tag/v1.4.0) keeps search answers and sources in chat for follow-up questions. Try local speech with VoiceStudio in Settings.
 
-- Ask naturally in English, Tamil or Malayalam. Your selected model decides which supported task fits the request. Each request includes a model call for routing.
-- The briefing, clock display and Android agenda use 12-hour time. Turn animation sounds on or off in Settings.
-- Google account linking for inbox summaries requires Google OAuth configuration. See [Gmail setup](#gmail-setup).
-- Review optional microphone, calendar and approximate location access on first launch or in **Settings → Permissions**.
-- Ask about rain and current conditions in a named city without sharing your location. Jarvis reads the forecast aloud.
-- Rotate the hologram with one finger and pinch with two. Panel brightness changes smoothly as the suit turns.
-- The blue launcher icon sits on a black background. The Android app name is **Jarvis**.
-- The spoken briefing starts during boot. When Jarvis announces system readiness, the cyan armour assembles around the front reactor. Touching a control ends the automatic sequence.
-- Pull the core down for a multiline composer. Drag it up to return to voice. The microphone waits briefly for final words after release.
-- English, Tamil and Malayalam share the configured Fish Audio voice. When Fish is unavailable, Jarvis displays the answer without switching voices. Pronunciation varies by voice and language.
-
-## Try a command
-
-| Say or type | What happens |
-| --- | --- |
-| “Search the web for why the sky is blue” | Jarvis explains the search excerpts aloud and shows links to the original results. |
-| “Will it rain in Coimbatore today?” | Hear the rain outlook and expected high. Ask “Weather in Coimbatore” for current conditions. “Weather here” asks before using approximate location. |
-| “Wikipedia Chennai” | Read or listen to an article introduction and open the source. |
-| “My agenda tomorrow” | Read visible Android calendars after granting access. Enable calendar speech to hear event titles and 12-hour times in your Jarvis voice. |
-| “Add event Team lunch” | Review the suggested title, set the time and save it in Calendar. |
-| “Navigate to Kochi” | Open directions in Maps or a browser. |
-| “Open calculator” | Launch a supported Android app. Clock and phone settings also work. |
-
-Search answers depend on the available excerpts. Check the linked sources for context. The power level is part of the hologram animation.
+[Connect Gmail](GMAIL.md)
 
 ---
 
@@ -106,22 +83,16 @@ Your configured model chooses a task from a fixed list for each request. App lau
 
 **From 1.2.1 onward**, use **Settings → Check for updates → Download**. Jarvis shows progress and verifies the size, SHA-256 digest, package, version and signer. Choose **Install** when ready. If Android asks, allow installs from Jarvis, return and tap **Install** again. Confirm **Update** in Android. In-app downloads stay in private cache.
 
-Ask “What permissions do you have?” to check the current Android grants, or “Can you see my calendar and tell me what is my schedule?” to read today’s visible events. Jarvis checks Android directly. Calendar speech requires your permission to send event titles and times to Fish Audio.
+Ask “What permissions do you have?” to check the current Android grants, or “Can you see my calendar and tell me what is my schedule?” to read today’s visible events. Jarvis checks Android directly. Calendar speech requires your permission to send event titles and times to your chosen speech provider.
 
 Download **[jarvis.apk](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest/download/jarvis.apk)** from [GitHub Releases](https://github.com/projecthellhound/JARVIS-Mobile/releases/latest). Use the universal package if you are unsure which CPU architecture your phone uses. Per-ABI builds (`jarvis-arm64-v8a.apk`, `jarvis-armeabi-v7a.apk`, `jarvis-x86_64.apk`) are smaller.
 
 To share a downloaded APK, open **Downloads**, select the APK and tap **Share**. An `adb install` alone does not place a copy in Downloads.
 
-### Gmail setup
-
-**Settings → Gmail → Link Gmail** uses Google’s read-only authorization screen. Ask “Can you catch me up on unread mail?” and approve each summary. Jarvis reads up to five recent or unread inbox previews. It sends sender names, subjects and snippets to your model, then sends the summary to Fish Audio if speech is enabled. It does not mark mail read, send messages, download attachments or sync in the background. Revoke access through **Manage Google access**.
-
-**For maintainers** — Enable the Gmail API, configure the OAuth consent screen and create an [Android OAuth client](https://developer.android.com/identity/authorization) for `com.projecthellhound.jarvis` and the signing certificate’s SHA-1. Add test users during development. Google requires verification for public distribution using the [restricted gmail.readonly scope](https://developers.google.com/workspace/gmail/api/auth/scopes). A signed APK alone does not grant access. Gmail remains optional and requires Google Play services.
-
 ### Connect your keys
 
 1. Review the optional permissions or select **Continue to Jarvis** to decide later. Open **Settings** using the gear icon in the upper right and pick your hosted model provider (**NVIDIA NIM** is the default).
-2. Use the key buttons to open your provider dashboard and [Fish Audio](https://fish.audio/app/developers/api-keys/). Paste one key from each service into Settings. Both save automatically. Provider charges and usage limits may apply.
+2. Add your model key. For speech, add a [Fish Audio key](https://fish.audio/app/developers/api-keys/) or select **Settings → Speech provider → VoiceStudio**. In [VoiceStudio](https://github.com/debpalash/VoiceStudio/blob/main/docs/mobile.md), start Phone speech API with your chosen voice. Keep the server active and enter its port and current token in Jarvis. The token changes on restart. Local speech is experimental.
 3. Grant microphone permission when prompted. Hold the mic button to speak, release to send, or slide up to cancel. Hold again during playback to interrupt.
 
 <details>
@@ -186,10 +157,10 @@ Each hosted provider has a separate key in secure storage. To get started with N
 ## Privacy
 
 - Jarvis stores credentials through `flutter_secure_storage`. Chat history and preferences use local app storage. Sharing the APK does not transfer your data.
-- Chat requests include the system prompt and recent history. Fish Audio receives text for speech. Android speech recognition may use the network depending on device settings.
+- Chat requests include the system prompt and recent history. Your selected speech provider receives text for speech. Android speech recognition may use the network depending on device settings.
 - Web queries go to Bing and, for news, Google News. The selected model receives the search question and excerpts for summarization. Wikipedia lookups use Wikimedia services.
 - Weather uses [Open-Meteo](https://open-meteo.com/). Local weather and location lookups ask before sharing approximate coordinates. Directions and map queries use Google Maps.
-- Agenda and permission results stay out of saved conversation history and the routing request. Fish Audio receives spoken permission status and, with calendar speech enabled, event titles and times. Android asks for read permission on the first agenda request. New events are saved by the user in Calendar.
+- Search summaries and links are saved with chat. Calendar, Gmail and permission results are shown during the session and replaced by placeholders in storage and model history. Your selected speech provider receives spoken permission status and, with calendar speech enabled, event titles and times. Android asks for read permission on the first agenda request. New events are saved by the user in Calendar.
 
 ---
 

@@ -1,3 +1,4 @@
+import '../widgets/studio_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/gmail_settings.dart';
 import '../widgets/update_dialog.dart';
@@ -523,7 +524,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               contentPadding: EdgeInsets.zero,
               title: const Text('Speak calendar events'),
               subtitle: const Text(
-                  'Send event titles and times to Fish Audio when asked.'),
+                  'Send event titles and times to your selected speech provider when asked.'),
               value: _speakAgenda,
               onChanged: (v) async {
                 setState(() => _speakAgenda = v);
@@ -531,6 +532,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     .setBool('speakAgenda', v);
               }),
           const GmailSettings(),
+          StudioSettings(widget.settingsService),
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Animation sounds'),
@@ -963,7 +965,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: Text('Tools and example commands'),
             children: [
               ListTile(
-                  title: Text('Weather in Coimbatore · Weather here'),
+                  title: Text('Weather here'),
                   subtitle: Text(
                       'Current conditions from Open-Meteo. Local weather asks before sharing approximate location.')),
               ListTile(
@@ -971,12 +973,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: Text(
                       'Jarvis reads your schedule with your permission. Review and save new events in Calendar.')),
               ListTile(
-                  title: Text(
-                      'Search the web for train times · Wikipedia Chennai'),
+                  title: Text('Search the web for train times · Wikipedia'),
                   subtitle: Text(
                       'Jarvis speaks a summary and shows the sources. Tap a source to read more.')),
               ListTile(
-                  title: Text('Navigate to Kochi · Where am I?'),
+                  title: Text('Get directions · Where am I?'),
                   subtitle: Text('Open directions or a map in Google Maps.')),
             ],
           ),
@@ -1015,7 +1016,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: const Text('Speak replies',
                 style: TextStyle(color: HudTheme.textPrimary, fontSize: 14)),
             subtitle: const Text(
-                'Fish Audio speaks replies, including permission status. If unavailable, show text only.',
+                'Your selected voice speaks replies, including permission status. If unavailable, show text only.',
                 style: TextStyle(color: HudTheme.textSecondary, fontSize: 12)),
             value: _speakReplies,
             activeThumbColor: HudTheme.cyan,
