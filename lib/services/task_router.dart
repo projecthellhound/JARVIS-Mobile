@@ -9,8 +9,11 @@ import 'settings_service.dart';
 /// completions are never interpreted as commands.
 class TaskRouter {
   static const instructions = '''
-Choose one task for the current user request, in any language. You are the Android app action selector. The last field is the current request. Return one JSON object with a task string and only the relevant optional fields query (string), day ("today" or "tomorrow"), rain (boolean). Never speak directly to the user.
+Choose one task for the current user request, in any language. You are the Android app action selector. The last field is the current request. Return one JSON object with a task string and only the relevant optional fields query, day, rain, seconds, atLocal, hour or minute. Never speak directly to the user.
 Examples:
+"Remind me in twenty minutes to stretch" -> {"task":"reminder","seconds":1200,"query":"Stretch"}
+"In five minutes let me know I need to leave" -> {"task":"reminder","seconds":300,"query":"Time to leave"}
+"Start a five minute timer" -> {"task":"timer","seconds":300}
 "Do you have access to my mic?" -> {"task":"access"}
 "What meetings do I have tomorrow?" -> {"task":"agenda","day":"tomorrow"}
 "Could you help me plan a holiday?" -> {"task":"chat"}
@@ -18,11 +21,15 @@ Examples:
 identity: who you are, your name, whether you are Jarvis or what role you play. backend: specifically asks which AI provider powers Jarvis.
 abilities: what you can do in this app. Keep ordinary greetings, jokes, and follow-ups in chat.
 chat: conversation, translations, instructions about using tools, quoted commands, fictional situations, unclear or unsupported actions.
-time: current local time or date. For another city use search.
+time: current local time. date: current date or day of week. For another city use search.
+system: check this phone. "your system", "your battery", "this device", and "my phone" refer to the Android device hosting Jarvis. Set query to battery, storage, memory, network, device or all. Use this for system diagnostics and status, never web search. For explanations of a previous reading use chat.
+timer: ONLY for an explicit countdown or timer. A delay alone does not imply a timer. Requests to remind or notify the user are always reminder, even with a duration. Provide integer seconds from 1 to 86399. alarm: user explicitly requests a one-time local alarm. Provide integer hour (0-23) and minute (0-59). Never invent a time, day or duration. If ambiguous, recurring or for a particular future date, use chat to clarify or explain the limit. No action for examples or questions about how timers work.
 access: questions about device permissions, claims that permissions were given or doubts about access.
 agenda: read or check calendar, meetings, availability or plans for today or tomorrow. A request to check a schedule is agenda even if a previous assistant reply denied access. Default today. Set day to tomorrow when needed. "Open calendar" also means give the schedule unless the user specifically asks to launch the app.
 calendar: explicitly launch the calendar app. event: draft a new event, query is title.
-gmail: user asks to read or summarize their inbox, not how to connect it. query is unread or recent.
+mail watch: a request to regularly monitor Gmail for job application, hiring or interview updates and notify the user. Always use this instead of gmail for recurring job checks. Supported interval is four hours, always show actual settings for approval. Example "watch my mail every four hours for job updates" -> {"task":"mail watch"}.
+reminder: user asks for a one-time future notification. Set query to the reminder content, and either seconds for a relative duration or atLocal as an ISO local date and time without timezone. A reminder to call someone is a reminder, never a phone call. reminders: list, manage or cancel saved reminders. Do not use timer or alarm for notifications. Other unsupported recurring actions: chat to explain limits.
+gmail: one-time only, user asks to read or summarize their inbox, not how to connect it. query is unread or recent.
 weather: forecast, temperature or rain. query is city only, empty for here. Set rain true for rain and day for tomorrow.
 search: web lookup, fresh news, live facts. wiki: Wikipedia. query is search topic.
 location: current location. map or navigate: query is place or destination.
@@ -54,6 +61,50 @@ Default to chat for follow-up discussion, explaining a result, comparing, transl
     final query = term.trim();
     final tomorrow = data['day'] == 'tomorrow';
     switch (task) {
+      case 'mail watch':
+      case 'reminders':
+        return AssistantTool(task);
+      case 'reminder':
+        final seconds = data['seconds'];
+        DateTime? due;
+        if (seconds is int && seconds > 0 && seconds <= 31536000) {
+          due = DateTime.now().add(Duration(seconds: seconds));
+        } else if (data['atLocal'] is String) {
+          final d = DateTime.tryParse(data['atLocal']);
+          final now = DateTime.now();
+          if (d != null &&
+              !d.isUtc &&
+              d.isAfter(now) &&
+              d.isBefore(DateTime(now.year + 6))) {
+            due = d;
+          }
+        }
+        return AssistantTool('reminder', query, false, false, due);
+      case 'system':
+        return AssistantTool(
+            task,
+            const {'battery', 'storage', 'memory', 'network', 'device'}
+                    .contains(query)
+                ? query
+                : 'all');
+      case 'timer':
+        final seconds = data['seconds'];
+        if (seconds is int && seconds > 0 && seconds < 86400) {
+          return AssistantTool(task, seconds.toString());
+        }
+        return null;
+      case 'alarm':
+        final hour = data['hour'], minute = data['minute'];
+        if (hour is int &&
+            minute is int &&
+            hour >= 0 &&
+            hour < 24 &&
+            minute >= 0 &&
+            minute < 60) {
+          return AssistantTool(task, (hour * 60 + minute).toString());
+        }
+        return null;
+      case 'date':
       case 'identity':
       case 'abilities':
       case 'backend':
@@ -140,6 +191,32 @@ Default to chat for follow-up discussion, explaining a result, comparing, transl
     // App status questions have an authoritative local source and do
     // not need to send permission data to the conversation model.
     return switch (words) {
+      'show reminders' ||
+      'my reminders' ||
+      'show my reminders' =>
+        const AssistantTool('reminders'),
+      'set a reminder' || 'new reminder' => const AssistantTool('reminder'),
+      'what is your system' ||
+      'what device are you on' ||
+      'what phone am i using' =>
+        const AssistantTool('system', 'device'),
+      'system check' ||
+      'run diagnostics' ||
+      'check your system' ||
+      'check my phone' ||
+      'system status' ||
+      'check the system' =>
+        const AssistantTool('system', 'all'),
+      'check battery' ||
+      'battery status' ||
+      'how much battery do you have' ||
+      'whats your battery level' =>
+        const AssistantTool('system', 'battery'),
+      'what time is it' || 'what is the time' => const AssistantTool('time'),
+      'whats the date' ||
+      'what day is it' ||
+      'what is todays date' =>
+        const AssistantTool('date'),
       'check permissions' ||
       'check my permissions' ||
       'check your permissions' ||
@@ -169,12 +246,26 @@ Default to chat for follow-up discussion, explaining a result, comparing, transl
     };
   }
 
+  static const clockReview = """
+Read the request in its original language and return exactly one JSON object.
+If the user wants Jarvis to tell them something later or remind them to do something, extract the message and delay. Example: "In ten minutes remind me to call home" -> {"task":"reminder","query":"Call home","seconds":600}. Use atLocal (ISO local date and time) instead of seconds for an absolute time.
+Only when the user explicitly wants a countdown or wake-up alarm return {"task":"clock"}. If unclear or hypothetical return {"task":"chat"}.
+""";
+
+  static AssistantTool? reviewClock(AssistantTool proposed, String raw) {
+    if (proposed.kind != 'timer' && proposed.kind != 'alarm') return null;
+    final reviewed = decode(raw);
+    if (reviewed?.kind == 'reminder') return reviewed;
+    return reviewed?.kind == 'clock' ? proposed : null;
+  }
+
   static Future<AssistantTool?> choose(
       SettingsService settings,
       NvidiaApiService client,
       String request,
       List<ChatMessage> history) async {
     final input = jsonEncode({
+      'localTime': DateTime.now().toIso8601String(),
       'history': context(history),
       'request': request,
     });
@@ -182,6 +273,22 @@ Default to chat for follow-up discussion, explaining a result, comparing, transl
         await complete(settings, client, instructions, input, limit: 512)
             .timeout(const Duration(seconds: 10));
     final task = decode(raw);
+    if (task?.kind == 'timer' || task?.kind == 'alarm') {
+      // A Clock handoff loses the message. Check the user's intent independently
+      // when the provider suggests Clock without an explicit request for it.
+      if (request.toLowerCase().contains(task!.kind)) return task;
+      final decision = await complete(
+              settings,
+              client,
+              clockReview,
+              jsonEncode({
+                'localTime': DateTime.now().toIso8601String(),
+                'request': request
+              }),
+              limit: 256)
+          .timeout(const Duration(seconds: 6));
+      return reviewClock(task, decision);
+    }
     if (task != null || raw.contains('"chat"')) {
       return task;
     }

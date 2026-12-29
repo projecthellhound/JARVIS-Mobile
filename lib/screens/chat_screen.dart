@@ -1,3 +1,6 @@
+import 'reminders_screen.dart';
+import '../services/device_report.dart';
+import '../widgets/briefing_display.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -139,6 +142,11 @@ class _ChatScreenState extends State<ChatScreen>
   Offset _dragStartPos = Offset.zero;
   String _partialSpeechText = '';
   String _activeModel = '';
+  String? _panel, _activity;
+  double _panelStart = 0;
+  int? _power;
+  double get _seconds =>
+      (_clock.lastElapsedDuration?.inMicroseconds ?? 0) / 1e6;
 
   @override
   void initState() {
@@ -222,6 +230,8 @@ class _ChatScreenState extends State<ChatScreen>
     _dismissSuit = Timer(const Duration(milliseconds: 3150), () {
       if (!mounted || !_demo) return;
       _suit.reverse();
+      _panel = 'return';
+      _panelStart = _seconds + .65;
       _endDemo(interrupted: false);
     });
   }
@@ -372,12 +382,37 @@ class _ChatScreenState extends State<ChatScreen>
     await _voiceService.stopPlayback();
     if (!mounted || turn != _turnId) return;
     FocusScope.of(context).unfocus();
+    String? reminderResult;
+    if (tool.kind == 'reminders') {
+      setState(() => _isStreaming = false);
+      await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => RemindersScreen(widget.settingsService)));
+      return;
+    }
+    if (tool.kind == 'reminder' || tool.kind == 'mail watch') {
+      reminderResult = await reviewReminder(context, widget.settingsService,
+          watch: tool.kind == 'mail watch', text: tool.query, when: tool.due);
+      if (!mounted || turn != _turnId) return;
+      if (reminderResult == null) {
+        setState(() => _isStreaming = false);
+        return;
+      }
+    }
     if (tool.kind == 'gmail') {
       final ok = await _confirm(
           'Summarize Gmail?',
           'Read up to five ${tool.query} inbox previews and send their sender, subject and snippet to your selected model? If speech is on, your speech provider receives the summary. No messages will be changed.',
           'Summarize');
       if (!ok || !mounted || turn != _turnId) return;
+    }
+    if (tool.kind == 'alarm' || tool.kind == 'timer') {
+      final ok = await _confirm(
+          'Set ${tool.kind}?',
+          '${tool.reviewLabel} · Android Clock may start it immediately.',
+          'Continue');
+      if (!mounted || turn != _turnId || !ok) return;
     }
     if (const [
       'calendar',
@@ -432,8 +467,29 @@ class _ChatScreenState extends State<ChatScreen>
       if (allow != true || !mounted || turn != _turnId) return;
     }
     final locale = await widget.settingsService.getSttLanguage();
+    final activity =
+        tool.progress(locale, await widget.settingsService.getAddress());
+    final narrate =
+        speakPrivate && await widget.settingsService.getSpeakReplies();
     if (!mounted || turn != _turnId) return;
+    // One speech stream keeps the progress line and result in order.
+    // The tool starts immediately, without waiting for synthesis.
+    final narration = activity != null && !_speakerMuted && narrate
+        ? StreamController<String>()
+        : null;
+    if (narration != null) {
+      _ttsStreamController = narration;
+      unawaited(_voiceService.speakChunks(narration.stream));
+      narration.add('$activity ');
+    }
     setState(() {
+      _activity = activity;
+      _activeModel = '';
+      _panel = const {'system', 'date', 'time'}.contains(tool.kind)
+          ? tool.kind
+          : null;
+      _panelStart = _seconds;
+      _power = null;
       _messages.add(ChatMessage(role: 'user', content: request));
       _isStreaming = true;
       _streamBuffer = '';
@@ -442,7 +498,22 @@ class _ChatScreenState extends State<ChatScreen>
     _voiceService.setState(VoiceState.thinking);
     List<SearchHit> hits = [];
     ToolResult? result;
-    if (tool.kind == 'identity') {
+    if (reminderResult != null) {
+      result = card('Reminder', reminderResult);
+    } else if (tool.kind == 'system') {
+      try {
+        final values = await AssistantTool.channel
+            .invokeMapMethod<String, dynamic>('system');
+        if (!mounted || turn != _turnId) return;
+        if (values == null) throw const FormatException();
+        final report = DeviceReport(values);
+        _power = report.battery;
+        result = card('System', report.describe(tool.query));
+      } catch (_) {
+        result = card(
+            'System', 'I couldn’t read this phone’s status. Please try again.');
+      }
+    } else if (tool.kind == 'identity') {
       final corrected = _messages.reversed
           .skip(1)
           .take(1)
@@ -460,7 +531,7 @@ class _ChatScreenState extends State<ChatScreen>
           });
     } else if (tool.kind == 'abilities') {
       result = card('Jarvis',
-          'I can check your schedule, look up the weather, search the web or help you plan something. Try asking me what’s on your calendar today.');
+          'This phone is my system. I can check its battery and storage, schedule spoken reminders, help set timers and alarms, read your schedule, look up the weather or search the web. What shall we tackle first?');
     } else if (tool.kind == 'backend') {
       final provider = providerById(await widget.settingsService.getProvider());
       result = card('Jarvis',
@@ -498,7 +569,7 @@ class _ChatScreenState extends State<ChatScreen>
       result = await tool.run(locale);
     }
     if (!mounted || turn != _turnId) return;
-    _voiceService.setState(VoiceState.idle);
+    if (narration == null) _voiceService.setState(VoiceState.idle);
     final answer = result ??
         card(
             'Device',
@@ -528,7 +599,16 @@ class _ChatScreenState extends State<ChatScreen>
     });
     _scrollToBottom(force: true);
     unawaited(widget.settingsService.saveHistory(List.of(_messages)));
-    if (!_speakerMuted && speakPrivate) {
+    _activity = null;
+    if (narration != null) {
+      if (!narration.isClosed) {
+        if (!_speakerMuted) narration.add(answer.text);
+        unawaited(narration.close());
+      }
+      if (identical(narration, _ttsStreamController)) {
+        _ttsStreamController = null;
+      }
+    } else if (!_speakerMuted && narrate) {
       unawaited(_voiceService.speakText(answer.text));
     } else if (_reveal.value < .5 && _voiceMode) {
       _settleReveal(true);
@@ -537,6 +617,8 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _sendUserQuery(String text, {bool isVoice = false}) async {
     if (text.isEmpty || _isStreaming) return;
+    _panel = null;
+    _activity = null;
     final direct = TaskRouter.directQuestion(text);
     if (direct != null) {
       setState(() => _isStreaming = true);
@@ -864,6 +946,8 @@ class _ChatScreenState extends State<ChatScreen>
     // allowed to touch the transcript or the speakers, so a late arrival
     // cannot resurrect a turn the operator has already killed.
     _turnId++;
+    _activity = null;
+    _panel = null;
     _cancelSubscription();
     _activeApiService?.dispose();
     _activeApiService = null;
@@ -934,6 +1018,7 @@ class _ChatScreenState extends State<ChatScreen>
 
     _briefPending = false;
     _cue('stop');
+    _panel = null;
     _micPointer = event.pointer;
     _dragStartPos = event.position;
     setState(() {
@@ -1150,6 +1235,7 @@ class _ChatScreenState extends State<ChatScreen>
             await _voiceService.stopPlayback();
             if (!mounted) return;
             _briefPending = true;
+            _panel = null;
             _reveal.value = 0;
             _suit.value = 0;
             setState(() => _voiceMode = true);
@@ -1158,11 +1244,11 @@ class _ChatScreenState extends State<ChatScreen>
             _boot.forward(from: 0);
             unawaited(_welcome(replay: true));
           },
-          child: const Text('Jarvis',
-              style: TextStyle(
-                  color: amber,
-                  letterSpacing: 5,
-                  fontStyle: FontStyle.italic))),
+          child: Semantics(
+              label: 'Jarvis',
+              button: true,
+              child:
+                  const CustomPaint(size: Size(78, 18), painter: Nameplate()))),
       actions: [
         IconButton(
           icon: const Icon(Icons.refresh, color: HudTheme.textSecondary),
@@ -1356,7 +1442,10 @@ class _ChatScreenState extends State<ChatScreen>
                           child: CustomPaint(
                               painter: Amber(_clock, _suit, _coreState,
                                   _voiceService.energy,
-                                  demo: _demo))),
+                                  demo: _demo,
+                                  panel: _panel,
+                                  panelStart: _panelStart,
+                                  battery: _power))),
                       RepaintBoundary(
                           child: CustomPaint(
                               isComplex: true,
@@ -1518,18 +1607,20 @@ class _ChatScreenState extends State<ChatScreen>
               ),
             ],
             buffer.isEmpty
-                ? const Row(
+                ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox(
+                      const SizedBox(
                         width: 12,
                         height: 12,
                         child: CircularProgressIndicator(
                             strokeWidth: 1.5, color: HudTheme.cyan),
                       ),
-                      SizedBox(width: 8),
-                      Text('Thinking...',
-                          style: TextStyle(color: HudTheme.cyan, fontSize: 13)),
+                      const SizedBox(width: 8),
+                      Flexible(
+                          child: Text(_activity ?? 'Thinking...',
+                              style: const TextStyle(
+                                  color: HudTheme.cyan, fontSize: 13))),
                     ],
                   )
                 : SelectableText.rich(
@@ -1548,6 +1639,91 @@ class _ChatScreenState extends State<ChatScreen>
 
   // ── Voice Control Bottom Area (Voice-First UI) ─────────────
 
+  Future<void> _quickActions() async {
+    if (_isHoldingMic || _isStreaming) return;
+    _endDemo();
+    _suit.reverse();
+    await _voiceService.stopPlayback();
+    if (!mounted) return;
+    final action = await showModalBottomSheet<AssistantTool>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (ctx) => SafeArea(
+                child: SingleChildScrollView(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('Quick actions', style: Theme.of(ctx).textTheme.titleLarge),
+              for (final item in const [
+                (
+                  Icons.notifications_active_outlined,
+                  'Reminders',
+                  AssistantTool('reminders')
+                ),
+                (
+                  Icons.monitor_heart_outlined,
+                  'System check',
+                  AssistantTool('system', 'all')
+                ),
+                (Icons.schedule, 'Local time', AssistantTool('time')),
+                (
+                  Icons.calendar_month_outlined,
+                  'Today’s date',
+                  AssistantTool('date')
+                ),
+                (
+                  Icons.event_note_outlined,
+                  'Today’s schedule',
+                  AssistantTool('agenda', 'today')
+                ),
+                (
+                  Icons.timer_outlined,
+                  'Five-minute timer',
+                  AssistantTool('timer', '300')
+                ),
+                (
+                  Icons.alarm_add_outlined,
+                  'Choose alarm time',
+                  AssistantTool('alarm')
+                ),
+                (
+                  Icons.shield_outlined,
+                  'Check permissions',
+                  AssistantTool('access')
+                ),
+              ])
+                ListTile(
+                    leading: Icon(item.$1, color: amber),
+                    title: Text(item.$2),
+                    onTap: () => Navigator.pop(ctx, item.$3)),
+              SwitchListTile(
+                  title: const Text('Deep reasoning for next reply'),
+                  value: _forceDeepNextMessage,
+                  onChanged: (v) {
+                    setState(() => _forceDeepNextMessage = v);
+                    Navigator.pop(ctx);
+                  }),
+            ]))));
+    if (!mounted || action == null || _isStreaming) return;
+    var chosen = action;
+    if (action.kind == 'alarm') {
+      final when =
+          await showTimePicker(context: context, initialTime: TimeOfDay.now());
+      if (!mounted || when == null) return;
+      chosen =
+          AssistantTool('alarm', (when.hour * 60 + when.minute).toString());
+    }
+    final request = switch (chosen.kind) {
+      'timer' || 'alarm' => 'Set ${chosen.kind} · ${chosen.reviewLabel}',
+      'system' => 'System check',
+      'agenda' => 'Today’s schedule',
+      'access' => 'Check permissions',
+      'date' => 'Today’s date',
+      _ => 'Local time'
+    };
+    await _runTool(chosen, request);
+  }
+
   Widget _buildVoiceControlArea(VoiceState voiceState) {
     String statusText = 'HOLD TO TALK';
     Color statusColor = HudTheme.textMuted;
@@ -1564,7 +1740,7 @@ class _ChatScreenState extends State<ChatScreen>
       }
     } else if (voiceState != VoiceState.speaking &&
         (_isStreaming || voiceState == VoiceState.thinking)) {
-      statusText = 'THINKING...';
+      statusText = _activity ?? 'THINKING...';
       statusColor = HudTheme.orange;
     } else if (voiceState == VoiceState.speaking) {
       statusText = 'SPEAKING... (Tap to interrupt)';
@@ -1584,10 +1760,9 @@ class _ChatScreenState extends State<ChatScreen>
           },
           icon: const Icon(Icons.keyboard_outlined)),
       IconButton(
-          tooltip: 'Deep reasoning',
-          onPressed: () =>
-              setState(() => _forceDeepNextMessage = !_forceDeepNextMessage),
-          icon: Icon(Icons.psychology_outlined,
+          tooltip: 'Quick actions',
+          onPressed: _quickActions,
+          icon: Icon(Icons.grid_view_rounded,
               color: _forceDeepNextMessage ? Colors.white : amber)),
       Listener(
           onPointerDown: _handlePointerDown,

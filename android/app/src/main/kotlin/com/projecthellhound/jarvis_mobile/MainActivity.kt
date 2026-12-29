@@ -1,6 +1,13 @@
 package com.projecthellhound.jarvis_mobile
 
 import android.Manifest
+import android.app.ActivityManager
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
+import android.os.StatFs
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -61,6 +68,32 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                     return@setMethodCallHandler
                 }
+                "notificationPermission" -> {
+                    if(Build.VERSION.SDK_INT>=33) permitted(Manifest.permission.POST_NOTIFICATIONS,result){result.success(Alerts(this).allowed())}
+                    else result.success(Alerts(this).allowed())
+                    return@setMethodCallHandler
+                }
+                "saveAlert","listAlerts","cancelAlert","clearAlerts","exactSettings" -> {
+                    val alerts=Alerts(this)
+                    try{
+                        when(call.method) {
+                            "saveAlert" -> result.success(alerts.save(call.argument<String>("text").orEmpty(),call.argument<Number>("at")!!.toLong(),call.argument<Boolean>("watch")==true,call.argument<ByteArray>("audio")))
+                            "listAlerts" -> result.success(alerts.list())
+                            "cancelAlert" -> {alerts.cancel(call.argument<Int>("id")!!);result.success(null)}
+                            "clearAlerts" -> {alerts.clear();result.success(null)}
+                            else -> {
+                                if(Build.VERSION.SDK_INT>=31)startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:$packageName")))
+                                result.success(null)
+                            }
+                        }
+                    } catch(_:Exception){result.error("alert",null,null)}
+                    return@setMethodCallHandler
+                }
+                "system" -> {
+                    try { result.success(systemReport()) }
+                    catch (_: RuntimeException) { result.error("system", null, null) }
+                    return@setMethodCallHandler
+                }
                 "access" -> {
                     result.success(access.mapValues { checkSelfPermission(it.value) == PackageManager.PERMISSION_GRANTED })
                     return@setMethodCallHandler
@@ -82,6 +115,27 @@ class MainActivity : FlutterActivity() {
                 }
             }
             val intent = when (call.method) {
+                "timer" -> {
+                    val seconds = call.argument<Int>("seconds")
+                    if (seconds == null || seconds !in 1..86399) {
+                        result.error("duration", null, null)
+                        return@setMethodCallHandler
+                    }
+                    Intent(AlarmClock.ACTION_SET_TIMER)
+                        .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                }
+                "alarm" -> {
+                    val minutes = call.argument<Int>("minutes")
+                    if (minutes == null || minutes !in 0..1439) {
+                        result.error("time", null, null)
+                        return@setMethodCallHandler
+                    }
+                    Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, minutes / 60)
+                        .putExtra(AlarmClock.EXTRA_MINUTES, minutes % 60)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                }
                 "calculator" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
                 "clock" -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
                 "appSettings" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -103,6 +157,37 @@ class MainActivity : FlutterActivity() {
                 result.success(false)
             }
         }
+    }
+
+    // One snapshot per explicit request. No device identifiers, network
+    // names, location data or background polling.
+    private fun systemReport(): Map<String, Any?> {
+        val cell = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = cell?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = cell?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val state = cell?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val ram = ActivityManager.MemoryInfo()
+        getSystemService(ActivityManager::class.java).getMemoryInfo(ram)
+        val disk = StatFs(filesDir.path)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val net = cm.getNetworkCapabilities(cm.activeNetwork)
+        val connection = when {
+            net == null -> "offline"
+            net.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            net.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            net.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+            net.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "another network"
+        }
+        return mapOf(
+            "model" to Build.MODEL, "android" to Build.VERSION.RELEASE,
+            "battery" to if (level in 0..scale && scale > 0) level * 100 / scale else null,
+            "charging" to (state == BatteryManager.BATTERY_STATUS_CHARGING),
+            "available" to disk.availableBytes, "capacity" to disk.totalBytes,
+            "memory" to ram.availMem, "ram" to ram.totalMem,
+            "connection" to connection,
+            "online" to (net?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
+        )
     }
 
     private fun permitted(permission: String, result: MethodChannel.Result, block: () -> Unit) {

@@ -35,7 +35,7 @@ class _GmailSettingsState extends State<GmailSettings> {
           subtitle: Text(status ?? 'Read-only inbox summaries on request'),
           children: [
             const Text(
-                'Google grants read-only access. Jarvis asks before sending up to five inbox previews to your model and the spoken summary to your speech provider. No background sync.'),
+                'Google grants read-only access. Jarvis asks before sending up to five inbox previews to your model and the spoken summary to your speech provider. Background job alerts require separate approval under Reminders.'),
             TextButton.icon(
                 icon: const Icon(Icons.open_in_new, size: 16),
                 label: const Text('Gmail setup guide'),

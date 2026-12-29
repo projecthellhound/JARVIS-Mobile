@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.6.0-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.7.0-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,9 +41,9 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-Start with one AI key and the voices already installed on your phone. Choose a voice in **Settings → Speech provider**. Fish models and custom voice IDs are under **Advanced settings**.
+The briefing has a two-pass title, live clock and animated calendar. Tap the grid for **Quick actions** or say “Check your system” for a live phone report.
 
-Jarvis now distinguishes its name from the AI provider, keeps follow-ups together and reads local replies in longer phrases. The briefing has a cleaner title and new hologram sounds.
+**Settings → Reminders** lets you review, test or cancel spoken notifications. Job application alerts are optional. Jarvis checks linked Gmail for possible updates about every four hours after you enable them.
 
 [Connect Gmail](GMAIL.md)
 
@@ -133,6 +133,7 @@ Requires **Flutter 3.24+** (Dart 3.5+) and the Android SDK. Configure your relea
 | Keyboard | Compose up to five visible lines and send with the arrow. |
 | Helmet at bottom right | Open the armour, drag to rotate, pinch to zoom and tap to dismiss. The reactor is visible only from the front. |
 | Jarvis title | Replay the introduction. Enable spoken replies and raise the volume to hear it. |
+| Grid | Open reminders, system status, clock, calendar, permissions, timers, alarms or deep reasoning. |
 | Gear at top right | Choose a language, provider, voice, speaking rate and preferred name. |
 
 Say “Call me Alex” or “Switch to Tamil” to change preferences. PCM gain starts at 100% and can reach 200%. Android media volume is separate. For cloud English, select [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) or [Fish Audio](https://fish.audio/app/developers/api-keys/). Cloud English replies and briefings go to the selected provider. Fish defaults to [S3 Pro Free](https://docs.fish.audio/developer-guide/models-pricing/models/s3-pro) for development under fair-use limits. Paid S3 Pro requires an explicit selection. Quota failures fall back to local speech.
@@ -163,6 +164,10 @@ Each hosted provider has a separate key in secure storage. To get started with N
 ---
 
 ## Privacy
+
+- Jarvis reads phone status on request. If you use a cloud voice, that provider receives the spoken report. System results are omitted from saved chat and model context.
+- Review each reminder before scheduling. When spoken delivery is enabled, Jarvis renders the phrase through your chosen provider at setup and keeps a private audio clip until delivery or cancellation. It can play while locked. Silent mode and Do Not Disturb suppress speech. Long reminders use a shorter spoken notice. Android may delay alarms without precise timing access.
+- The optional [Gmail watch](GMAIL.md) requests matching message IDs. An alert means a possible update. Read the original email for the actual decision.
 
 - Jarvis stores credentials through `flutter_secure_storage`. Chat history and preferences use local app storage. Sharing the APK does not transfer your data.
 - Chat requests include the system prompt and recent history. Your selected speech provider receives text for speech. Android speech recognition may use the network depending on device settings.

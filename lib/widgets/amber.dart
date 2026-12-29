@@ -1,4 +1,4 @@
-import '../services/clock_format.dart';
+import 'briefing_display.dart';
 import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -19,7 +19,11 @@ class Amber extends CustomPainter {
   final ValueNotifier<double> level;
 
   final bool demo;
-  Amber(this.clock, this.suit, this.state, this.level, {this.demo = false})
+  final String? panel;
+  final double panelStart;
+  final int? battery;
+  Amber(this.clock, this.suit, this.state, this.level,
+      {this.demo = false, this.panel, this.panelStart = 0, this.battery})
       : super(repaint: Listenable.merge([clock, suit]));
   @override
   bool shouldRepaint(Amber old) => true;
@@ -111,7 +115,13 @@ class Amber extends CustomPainter {
       c.drawPoints(ui.PointMode.points, dots, pen(.58, 2.25));
     }
     c.restore();
-    if (b > .85 && k < 1 && (b <= 2.48 || b >= 6.04)) {
+    final title = b > 2.46 && b < 6.18;
+    final live = panel != null &&
+        t >= panelStart &&
+        t < panelStart + (panel == 'return' ? 2.32 : 5) &&
+        size.shortestSide > 140;
+    final intro = demo && t >= 9.38 && t < 12.38;
+    if (b > .85 && k < 1 && !title && !live && !intro) {
       c.save();
       c.scale(ease((b - .85) * 1.95) *
           (1 - k) *
@@ -182,54 +192,17 @@ class Amber extends CustomPainter {
       glow(72 + energy * 45, .4);
       c.restore();
     }
-    if (b > 2.48 && b < 6.04) word(c, b);
-    if (demo && t > 9.2 && t < 14.1) {
-      final now = DateTime.now();
-      final time = t < 11.6;
-      final phase = time ? t - 9.2 : t - 11.6;
-      final opacity = ease(phase * 3) * ease((2.4 - phase) * 3);
-      c.drawCircle(Offset.zero, 230,
-          Paint()..color = Colors.black.withValues(alpha: .86 * opacity));
-      c.drawArc(Rect.fromCircle(center: Offset.zero, radius: 230), -pi / 2,
-          tau * opacity, false, pen(.75 * opacity, 3));
-      final date = TextPainter(
-          text: TextSpan(
-              text: time
-                  ? clock12(now)
-                  : '${now.day} / ${now.month} / ${now.year}',
-              style: TextStyle(
-                  fontSize: time ? 68 : 52,
-                  letterSpacing: 3,
-                  fontWeight: FontWeight.w300,
-                  color: Colors.white.withValues(alpha: opacity))),
-          textDirection: TextDirection.ltr)
-        ..layout();
-      date.paint(c, Offset(-date.width / 2, -date.height / 2));
-      date.dispose();
+    if (title) BriefingDisplay.name(c, b);
+    if (live && panel == 'return') {
+      BriefingDisplay.name(c, 3.86 + t - panelStart);
+    } else if (live) {
+      BriefingDisplay.paint(c, panel!, (t - panelStart) / 5, DateTime.now(),
+          battery: battery);
+    } else if (intro) {
+      final calendar = t >= 10.84;
+      BriefingDisplay.paint(c, calendar ? 'date' : 'time',
+          calendar ? (t - 10.84) / 1.54 : (t - 9.38) / 1.46, DateTime.now());
     }
-  }
-
-  void word(Canvas c, double t) {
-    final text = TextPainter(
-        text: const TextSpan(
-            text: 'JARVIS',
-            style: TextStyle(
-                fontSize: 175,
-                fontWeight: FontWeight.w900,
-                fontStyle: FontStyle.italic,
-                letterSpacing: 6,
-                color: Color(0xffffdb92))),
-        textDirection: TextDirection.ltr)
-      ..layout();
-    final reveal = ease((t - 2.48) / 1.42);
-    final fade = ease((6.04 - t) / .44);
-    c.save();
-    c.scale(.94 + .06 * reveal);
-    c.clipRect(Rect.fromLTWH(-text.width / 2, -text.height / 2,
-        text.width * reveal * fade, text.height));
-    text.paint(c, Offset(-text.width / 2, -text.height / 2));
-    c.restore();
-    text.dispose();
   }
 }
 

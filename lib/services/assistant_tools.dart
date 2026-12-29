@@ -12,9 +12,49 @@ class AssistantTool {
   final String kind, query;
   final bool rainQuestion;
   final bool tomorrow;
+  final DateTime? due;
   const AssistantTool(this.kind,
-      [this.query = '', this.rainQuestion = false, this.tomorrow = false]);
+      [this.query = '',
+      this.rainQuestion = false,
+      this.tomorrow = false,
+      this.due]);
   static const channel = MethodChannel('jarvis/launch');
+
+  String get reviewLabel {
+    final value = int.tryParse(query) ?? -1;
+    if (kind == 'alarm') {
+      return clock12(DateTime(2000, 1, 1, value ~/ 60, value % 60));
+    }
+    if (kind != 'timer') return query;
+    final parts = <String>[];
+    void add(int amount, String unit) {
+      if (amount > 0) parts.add('$amount $unit${amount == 1 ? "" : "s"}');
+    }
+
+    add(value ~/ 3600, 'hour');
+    add((value % 3600) ~/ 60, 'minute');
+    add(value % 60, 'second');
+    return parts.join(' ');
+  }
+
+  String? progress(String locale, String address) {
+    final activity = switch (kind) {
+      'system' when query == 'all' => 'Checking my systems',
+      'weather' => 'Checking the forecast',
+      'search' => 'Looking that up',
+      'wiki' => 'Checking Wikipedia',
+      'agenda' => 'Checking your calendar',
+      'gmail' => 'Reviewing your inbox',
+      _ => null
+    };
+    if (activity == null) return null;
+    return switch (locale.split('-').first) {
+      'ta' => 'இதோ, பார்த்துச் சொல்கிறேன்.',
+      'ml' => 'ഇപ്പോൾ നോക്കാം.',
+      _ =>
+        address.trim().isEmpty ? '$activity now.' : '$activity now, $address.'
+    };
+  }
 
   Uri get url => switch (kind) {
         'navigate' => Uri.https('www.google.com', '/maps/dir/',
@@ -27,7 +67,22 @@ class AssistantTool {
   Future<ToolResult?> run(String locale) async {
     try {
       final lang = locale.split('-').first;
-      if (kind == 'time') {
+      if (kind == 'timer' || kind == 'alarm') {
+        final value = int.tryParse(query);
+        if (value == null ||
+            (kind == 'timer'
+                ? value < 1 || value >= 86400
+                : value < 0 || value >= 1440)) {
+          return card('Clock', 'Please tell me the exact time or duration.');
+        }
+        final opened = await channel.invokeMethod<bool>(
+            kind, {kind == 'alarm' ? 'minutes' : 'seconds': value});
+        return opened == true
+            ? card('Clock',
+                'I sent the $reviewLabel $kind to Clock. Check it there.')
+            : card('Clock', 'I couldn’t open a compatible Clock app.');
+      }
+      if (kind == 'time' || kind == 'date') {
         final now = DateTime.now();
         const days = [
           'Monday',
@@ -52,6 +107,10 @@ class AssistantTool {
           'November',
           'December'
         ];
+        if (kind == 'date') {
+          return card('Calendar',
+              'Today is ${days[now.weekday - 1]}, ${months[now.month - 1]} ${now.day}, ${now.year}.');
+        }
         return card('Local time',
             'It’s ${clock12(now)} on ${days[now.weekday - 1]}, ${months[now.month - 1]} ${now.day}.');
       }

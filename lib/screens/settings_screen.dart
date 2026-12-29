@@ -1,3 +1,5 @@
+import 'reminders_screen.dart';
+import '../services/reminders.dart';
 import '../widgets/speech_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/gmail_settings.dart';
@@ -440,6 +442,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
 
     if (confirmed == true) {
+      await Reminders.channel.invokeMethod<void>('clearAlerts');
       await widget.settingsService.clearAllData();
       await _loadSettings();
       widget.onSettingsChanged?.call();
@@ -643,6 +646,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 await (await SharedPreferences.getInstance())
                     .setBool('speakAgenda', v);
               }),
+          ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.notifications_active_outlined),
+              title: const Text('Reminders'),
+              subtitle: const Text('Spoken alerts and Gmail checks'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) =>
+                          RemindersScreen(widget.settingsService)))),
           const GmailSettings(),
           _SettingSwitch(
               contentPadding: EdgeInsets.zero,
