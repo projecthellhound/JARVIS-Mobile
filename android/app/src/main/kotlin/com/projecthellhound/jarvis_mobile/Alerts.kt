@@ -38,6 +38,40 @@ internal class Alerts(private val ctx: Context) {
         }
         return Build.VERSION.SDK_INT < 24 || notifications.areNotificationsEnabled()
     }
+    private val sleep get() = QuietHours(
+        prefs.getBoolean("quiet", false), prefs.getInt("bed", 0), prefs.getInt("wake", 540))
+
+    fun setQuiet(hours: QuietHours) {
+        check(prefs.edit().putBoolean("quiet", hours.enabled)
+            .putInt("bed", hours.start).putInt("wake", hours.end).commit())
+    }
+
+    private fun held() = prefs.all.filterKeys { it.startsWith("held.") }
+    fun report(details: Boolean): Map<String,Any> {
+        val hours = sleep
+        val waiting = held()
+        val rows = if (!details) emptyList() else waiting.map { (key, data) ->
+            val row = JSONObject(data as String)
+            mapOf("id" to key, "at" to row.getLong("at"), "text" to row.getString("text"))
+        }.sortedByDescending { it["at"] as Long }
+        return mapOf("enabled" to hours.enabled, "start" to hours.start, "end" to hours.end,
+            "active" to hours.active(), "count" to waiting.size, "items" to rows)
+    }
+
+    fun dismissHeld(ids: List<String>) {
+        val edit = prefs.edit()
+        ids.filter { it.startsWith("held.") }.forEach { edit.remove(it) }
+        edit.apply()
+    }
+
+    private fun hold(text: String) {
+        val key = "held." + System.currentTimeMillis()
+        val item = JSONObject().put("text", text).put("at", System.currentTimeMillis())
+        val edit = prefs.edit()
+        for (old in held().keys.sortedDescending().drop(49)) edit.remove(old)
+        edit.putString(key + "." + java.util.UUID.randomUUID(), item.toString()).apply()
+    }
+
     private fun precise() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
     private fun arm(id: Int, at: Long) {
         if (precise()) {
@@ -124,6 +158,12 @@ internal class Alerts(private val ctx: Context) {
         fun finish() { if(id!=WATCH) file.delete();done() }
         try {
             if(!allowed())return finish()
+            // Evaluate on delivery, including delayed alarms and background Gmail.
+            // Do not post a lock screen notification, vibrate or start a player.
+            if (sleep.active()) {
+                hold(text)
+                return finish()
+            }
             val launch=PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
             @Suppress("DEPRECATION")
@@ -154,7 +194,9 @@ internal class Alerts(private val ctx: Context) {
                 player.setDataSource(file.path)
                 player.setOnCompletionListener {stop.run()}
                 player.setOnErrorListener {_,_,_->stop.run();true}
-                player.setOnPreparedListener { if(!ended)it.start() }
+                player.setOnPreparedListener {
+                    if (!ended && !sleep.active()) it.start() else stop.run()
+                }
                 player.prepareAsync()
             }catch(_:Exception){stop.run()}
         } catch(_:Exception) {finish()}

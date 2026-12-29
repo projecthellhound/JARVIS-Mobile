@@ -1,3 +1,4 @@
+import '../widgets/quiet_hours.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/clock_format.dart';
@@ -18,6 +19,7 @@ class RemindersScreen extends StatefulWidget {
 class _RemindersScreenState extends State<RemindersScreen>
     with WidgetsBindingObserver {
   List<Map> items = [];
+  QuietHours quiet = const QuietHours();
   String? notice;
   Timer? _refreshDue;
   @override
@@ -42,7 +44,12 @@ class _RemindersScreenState extends State<RemindersScreen>
   Future<void> refresh() async {
     final rows =
         await Reminders.channel.invokeListMethod<dynamic>('listAlerts');
+    QuietHours status = quiet;
+    try {
+      status = await QuietHours.read(details: true);
+    } catch (_) {}
     if (!mounted) return;
+    quiet = status;
     _refreshDue?.cancel();
     setState(() {
       final next = rows?.cast<Map>() ?? [];
@@ -74,6 +81,24 @@ class _RemindersScreenState extends State<RemindersScreen>
       appBar: AppBar(title: const Text('Reminders')),
       body: SafeArea(
           child: ListView(padding: const EdgeInsets.all(20), children: [
+        if (quiet.items.isNotEmpty) ...[
+          Text(quiet.summary, style: Theme.of(context).textTheme.titleMedium),
+          for (final item in quiet.items)
+            ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(item['text']),
+                subtitle: Text(
+                    dueLabel(DateTime.fromMillisecondsSinceEpoch(item['at'])))),
+          TextButton(
+              onPressed: () async {
+                await Reminders.channel.invokeMethod<void>('dismissHeld', {
+                  'ids': [for (final i in quiet.items) i['id']]
+                });
+                if (mounted) await refresh();
+              },
+              child: const Text('Dismiss summary')),
+          const Divider(),
+        ],
         FilledButton.icon(
             onPressed: () => create(),
             icon: const Icon(Icons.add),
@@ -91,6 +116,8 @@ class _RemindersScreenState extends State<RemindersScreen>
               child: Text(notice!,
                   style:
                       TextStyle(color: Theme.of(context).colorScheme.primary))),
+        const Divider(height: 30),
+        QuietHoursPanel(changed: refresh),
         const SizedBox(height: 16),
         for (final item in items)
           ListTile(
@@ -161,6 +188,19 @@ class _ReviewState extends State<_Review> {
   late DateTime when =
       widget.when ?? DateTime.now().add(const Duration(minutes: 10));
   bool busy = false, voice = true;
+  QuietHours quiet = const QuietHours();
+  @override
+  void initState() {
+    super.initState();
+    QuietHours.read().then((v) {
+      if (mounted) setState(() => quiet = v);
+    }).catchError((_) {});
+  }
+
+  bool get held =>
+      !widget.watch &&
+      quiet.covers(
+          widget.test ? DateTime.now().add(const Duration(seconds: 15)) : when);
   String? error;
   @override
   void dispose() {
@@ -208,7 +248,7 @@ class _ReviewState extends State<_Review> {
         await Gmail.authorize();
       }
       fail = 'Speech unavailable. Check the voice or turn off spoken delivery.';
-      final audio = voice
+      final audio = voice && !held
           ? await Reminders.render(widget.settings,
               await Reminders.announcement(widget.settings, text, widget.watch))
           : null;
@@ -230,9 +270,11 @@ class _ReviewState extends State<_Review> {
           context,
           widget.watch
               ? 'I’ll check Gmail for possible job updates about every four hours.'
-              : widget.test
-                  ? 'Test scheduled in 15 seconds.${exact == true ? "" : " Android may delay it without precise timing."}'
-                  : 'Reminder saved for ${dueLabel(when)}.${exact == true ? "" : " Android may delay it without precise timing."}');
+              : held
+                  ? 'That falls within quiet hours. Look in Reminders after waking.'
+                  : widget.test
+                      ? 'Test scheduled in 15 seconds.${exact == true ? "" : " Android may delay it without precise timing."}'
+                      : 'Reminder saved for ${dueLabel(when)}.${exact == true ? "" : " Android may delay it without precise timing."}');
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -275,12 +317,19 @@ class _ReviewState extends State<_Review> {
                       onPressed: busy ? null : selectTime,
                       child: Text(dueLabel(when)))
                 ],
-                SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Speak aloud'),
-                    value: voice,
-                    onChanged: busy ? null : (v) => setState(() => voice = v)),
-                if (voice)
+                if (held)
+                  Text(
+                      'Quiet hours · ${quiet.range}. This reminder will wait silently in your summary.',
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary))
+                else
+                  SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Speak aloud'),
+                      value: voice,
+                      onChanged:
+                          busy ? null : (v) => setState(() => voice = v)),
+                if (voice && !held)
                   Text(
                       'Can be heard while locked. Your selected voice service receives ${widget.watch ? "a generic alert" : "the spoken text"} at setup. If unavailable, Jarvis tries offline speech.'),
                 if (error != null)

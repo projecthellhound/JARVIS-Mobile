@@ -21,12 +21,14 @@ class SettingsScreen extends StatefulWidget {
   final SettingsService settingsService;
   final Future<void> Function(String)? preview;
   final Future<void> Function(String, String, String)? previewReadVoice;
+  final Future<void> Function()? showTour;
   final VoidCallback? onSettingsChanged;
 
   const SettingsScreen({
     super.key,
     required this.settingsService,
     this.onSettingsChanged,
+    this.showTour,
     this.preview,
     this.previewReadVoice,
   });
@@ -36,6 +38,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  int _speechRevision = 0;
   bool _previewing = false;
   bool _ready = false;
   double _gain = 1, _pace = kDefaultSpeechSpeed;
@@ -487,6 +490,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: [
+          if (widget.showTour != null)
+            ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading:
+                    const Icon(Icons.explore_outlined, color: HudTheme.orange),
+                title: const Text('Guided setup'),
+                subtitle: const Text('Replay the spoken tour'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  await widget.showTour!();
+                  if (mounted) setState(() => _speechRevision++);
+                }),
           ExpansionTile(
               tilePadding: EdgeInsets.zero,
               leading: const Icon(Icons.key),
@@ -627,7 +642,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 20),
               ]),
           SpeechSettings(widget.settingsService,
-              preview: widget.previewReadVoice),
+              key: ValueKey(_speechRevision), preview: widget.previewReadVoice),
           const ExpansionTile(
             tilePadding: EdgeInsets.zero,
             leading: Icon(Icons.verified_user_outlined),
@@ -650,7 +665,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.notifications_active_outlined),
               title: const Text('Reminders'),
-              subtitle: const Text('Spoken alerts and Gmail checks'),
+              subtitle:
+                  const Text('Quiet hours, spoken alerts and Gmail checks'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
                   context,

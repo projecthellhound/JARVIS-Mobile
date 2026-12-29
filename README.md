@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.7.0-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.7.1-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,9 +41,11 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-The briefing has a two-pass title, live clock and animated calendar. Tap the grid for **Quick actions** or say “Check your system” for a live phone report.
+**On main · 1.7.1 preview** · The public APK may be older.
 
-**Settings → Reminders** lets you review, test or cancel spoken notifications. Job application alerts are optional. Jarvis checks linked Gmail for possible updates about every four hours after you enable them.
+Replay the spoken walkthrough in **Settings → Guided setup**. Choose your own sleep and wake times in **Settings → Reminders → Quiet hours**. Routine alerts wait silently until you return. Android Clock alarms still work.
+
+Jarvis uses recent conversation to distinguish reminders from timers and asks for missing details. The briefing includes an animated title, clock and calendar.
 
 [Connect Gmail](GMAIL.md)
 
@@ -79,7 +81,7 @@ flowchart TD
     class V,FR light
 ```
 
-Your configured model chooses a task from a fixed list for each request. App launches and sharing location require confirmation. Search results and email previews cannot launch actions. If the routing request fails, Jarvis continues in chat.
+Your configured model chooses a task from a fixed list for each request. App launches and sharing location require confirmation. Search results and email previews cannot launch actions. If the provider is unavailable, a few exact requests for local information and controls still work. Use the grid for offline controls.
 
 ---
 
@@ -97,8 +99,8 @@ To share a downloaded APK, open **Downloads**, select the APK and tap **Share**.
 
 ### Connect your keys
 
-1. Pick a provider and enter its API key on the welcome screen. You can also choose **Set up later** and open **Settings → AI connection**.
-2. Select **Start chatting**. Local voices need no voice API key. To change them or install more, open **Settings → Speech provider**. Review optional permissions in **Settings → Permissions**.
+1. Pick a provider and paste its key into the welcome screen. Select **Save and continue** for the tour or **Start chatting** for quick setup. You can also **Continue without key** and use **Settings → AI connection** later.
+2. Local voices need no voice API key. To change them or install more, open **Settings → Speech provider**. Review optional permissions in **Settings → Permissions**.
 3. Grant microphone permission when prompted. Hold the mic button to speak, release to send, or slide up to cancel. Hold again during playback to interrupt.
 
 <details>
@@ -166,6 +168,7 @@ Each hosted provider has a separate key in secure storage. To get started with N
 ## Privacy
 
 - Jarvis reads phone status on request. If you use a cloud voice, that provider receives the spoken report. System results are omitted from saved chat and model context.
+- Quiet hours are optional and follow local device time. Jarvis checks again when an alert arrives. During quiet hours it saves up to 50 held updates on this phone. Review or dismiss them in Reminders. The next briefing after quiet hours can announce a count without reading the contents. Opening Jarvis during quiet hours skips the automatic briefing.
 - Review each reminder before scheduling. When spoken delivery is enabled, Jarvis renders the phrase through your chosen provider at setup and keeps a private audio clip until delivery or cancellation. It can play while locked. Silent mode and Do Not Disturb suppress speech. Long reminders use a shorter spoken notice. Android may delay alarms without precise timing access.
 - The optional [Gmail watch](GMAIL.md) requests matching message IDs. An alert means a possible update. Read the original email for the actual decision.
 

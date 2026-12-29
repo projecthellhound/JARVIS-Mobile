@@ -73,10 +73,21 @@ class MainActivity : FlutterActivity() {
                     else result.success(Alerts(this).allowed())
                     return@setMethodCallHandler
                 }
+                "quietHours", "setQuietHours", "dismissHeld",
                 "saveAlert","listAlerts","cancelAlert","clearAlerts","exactSettings" -> {
                     val alerts=Alerts(this)
                     try{
                         when(call.method) {
+                            "quietHours" -> result.success(alerts.report(call.argument<Boolean>("details")==true))
+                            "setQuietHours" -> {
+                                alerts.setQuiet(QuietHours(call.argument<Boolean>("enabled")!!,
+                                    call.argument<Int>("start")!!, call.argument<Int>("end")!!))
+                                result.success(null)
+                            }
+                            "dismissHeld" -> {
+                                alerts.dismissHeld(call.argument<List<String>>("ids").orEmpty())
+                                result.success(null)
+                            }
                             "saveAlert" -> result.success(alerts.save(call.argument<String>("text").orEmpty(),call.argument<Number>("at")!!.toLong(),call.argument<Boolean>("watch")==true,call.argument<ByteArray>("audio")))
                             "listAlerts" -> result.success(alerts.list())
                             "cancelAlert" -> {alerts.cancel(call.argument<Int>("id")!!);result.success(null)}

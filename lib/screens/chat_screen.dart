@@ -1,3 +1,5 @@
+import 'setup_tour.dart';
+import '../widgets/quiet_hours.dart';
 import 'reminders_screen.dart';
 import '../services/device_report.dart';
 import '../widgets/briefing_display.dart';
@@ -114,9 +116,22 @@ class _ChatScreenState extends State<ChatScreen>
 
   // Voice-first UI state
   bool _needsSetup = false;
+  Future<void> _tour() async {
+    if (_isHoldingMic || _isStreaming) return;
+    _endDemo();
+    await _voiceService.stopPlayback();
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => SetupTour(
+            settings: widget.settingsService,
+            voice: _voiceService,
+            muted: _speakerMuted)));
+  }
+
   Future<void> _settings() async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => SettingsScreen(
+            showTour: _tour,
             settingsService: widget.settingsService,
             previewReadVoice: (lang, text, id) async {
               if (_isStreaming || _isHoldingMic) return;
@@ -181,7 +196,7 @@ class _ChatScreenState extends State<ChatScreen>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && widget.voiceService == null) {
-        unawaited(_welcome(replay: true));
+        unawaited(_returnToJarvis(cold: true));
       }
     });
     _reveal = AnimationController(vsync: this, value: 0);
@@ -236,9 +251,38 @@ class _ChatScreenState extends State<ChatScreen>
     });
   }
 
+  // Never read the body of a held reminder into chat or a cloud voice.
+  Future<void> _returnToJarvis({bool cold = false, bool brief = true}) async {
+    QuietHours q;
+    try {
+      q = await QuietHours.read();
+    } catch (_) {
+      q = const QuietHours();
+    }
+    if (!mounted || q.active || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (q.count > 0) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(q.summary),
+            duration: const Duration(seconds: 12),
+            action: SnackBarAction(
+                label: 'Review',
+                onPressed: () {
+                  if (mounted && !_isStreaming && !_isHoldingMic) {
+                    _runTool(
+                        const AssistantTool('reminders'), 'Show reminders');
+                  }
+                })));
+    }
+    if (brief && _briefPending) await _welcome(replay: cold, held: q.count);
+  }
+
   DateTime? _away;
   int _intro = 0;
-  Future<void> _welcome({bool replay = false}) async {
+  Future<void> _welcome({bool replay = false, int held = 0}) async {
     final intro = ++_intro;
     final turn = _turnId;
     final settings = widget.settingsService;
@@ -273,7 +317,19 @@ class _ChatScreenState extends State<ChatScreen>
       }
       // The first audible mixer frame of this phrase starts the hologram.
       _voiceService.stateNotifier.addListener(_systemsCue);
-      await _voiceService.speakText(line);
+      final extra = held == 0
+          ? ''
+          : switch ((await settings.getSttLanguage()).split('-').first) {
+              'ta' =>
+                ' அமைதி நேரத்தில் வந்த அறிவிப்புகளை நினைவூட்டல்களில் பார்க்கலாம்.',
+              'ml' =>
+                ' നിശ്ശബ്ദ സമയത്തെ അറിയിപ്പുകൾ ഓർമ്മപ്പെടുത്തലുകളിൽ കാണാം.',
+              _ => held == 1
+                  ? ' I saved one update in Reminders while you were away.'
+                  : ' I saved $held updates in Reminders while you were away.'
+            };
+      if (!mounted || intro != _intro || turn != _turnId || !_demo) return;
+      await _voiceService.speakText('$line$extra');
     } finally {
       if (mounted && intro == _intro) {
         _voiceService.stateNotifier.removeListener(_systemsCue);
@@ -383,6 +439,11 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted || turn != _turnId) return;
     FocusScope.of(context).unfocus();
     String? reminderResult;
+    if (tool.kind == 'tour') {
+      setState(() => _isStreaming = false);
+      await _tour();
+      return;
+    }
     if (tool.kind == 'reminders') {
       setState(() => _isStreaming = false);
       await Navigator.push(
@@ -498,7 +559,9 @@ class _ChatScreenState extends State<ChatScreen>
     _voiceService.setState(VoiceState.thinking);
     List<SearchHit> hits = [];
     ToolResult? result;
-    if (reminderResult != null) {
+    if (tool.kind == 'clarify') {
+      result = card('Jarvis', tool.query);
+    } else if (reminderResult != null) {
       result = card('Reminder', reminderResult);
     } else if (tool.kind == 'system') {
       try {
@@ -591,7 +654,8 @@ class _ChatScreenState extends State<ChatScreen>
       _messages.add(ChatMessage(
           role: 'assistant',
           content: answer.text,
-          tool: const {'identity', 'abilities', 'backend'}.contains(tool.kind)
+          tool: const {'identity', 'abilities', 'backend', 'clarify'}
+                  .contains(tool.kind)
               ? null
               : tool.kind,
           sources: links));
@@ -619,15 +683,11 @@ class _ChatScreenState extends State<ChatScreen>
     if (text.isEmpty || _isStreaming) return;
     _panel = null;
     _activity = null;
-    final direct = TaskRouter.directQuestion(text);
-    if (direct != null) {
-      setState(() => _isStreaming = true);
-      return _runTool(direct, text);
-    }
-
     final apiKey = await widget.settingsService.getApiKey();
     if (!mounted) return;
     if (apiKey.isEmpty) {
+      final local = TaskRouter.directQuestion(text);
+      if (local != null) return _runTool(local, text);
       _voiceService.setState(VoiceState.idle);
       signal(Phase.error);
       if (!mounted) return;
@@ -655,7 +715,8 @@ class _ChatScreenState extends State<ChatScreen>
       tool = await TaskRouter.choose(
           widget.settingsService, client, text, _messages);
     } catch (_) {
-      // A failed decision can only continue as chat, never as a device action.
+      // Keep a small set of local information screens usable offline.
+      tool = TaskRouter.directQuestion(text);
     } finally {
       if (identical(_activeApiService, client)) _activeApiService = null;
       client.dispose();
@@ -1123,12 +1184,11 @@ class _ChatScreenState extends State<ChatScreen>
     if (state == AppLifecycleState.resumed && _away != null) {
       final elapsed = DateTime.now().difference(_away!);
       _away = null;
-      if (elapsed.inHours >= 6 &&
+      final brief = elapsed.inHours >= 6 &&
           !_briefPlaying &&
-          _voiceService.state == VoiceState.idle) {
-        _briefPending = true;
-        unawaited(_welcome());
-      }
+          _voiceService.state == VoiceState.idle;
+      if (brief) _briefPending = true;
+      if (widget.voiceService == null) unawaited(_returnToJarvis(brief: brief));
     }
     if (state == AppLifecycleState.paused) {
       _endDemo();
