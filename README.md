@@ -41,11 +41,11 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-**On main · 1.7.1 preview** · The public APK may be older.
+**1.7.1** · Quicker speech, guided setup and quiet hours.
 
 Replay the spoken walkthrough in **Settings → Guided setup**. Choose your own sleep and wake times in **Settings → Reminders → Quiet hours**. Routine alerts wait silently until you return. Android Clock alarms still work.
 
-Jarvis uses recent conversation to distinguish reminders from timers and asks for missing details. The briefing includes an animated title, clock and calendar.
+Jarvis checks intent before actions and asks for missing details. NVIDIA Auto can send complex questions to the deep model. Change the 1.18× default in **Settings → Speaking rate**. Free Fish speech is paced on your phone.
 
 [Connect Gmail](GMAIL.md)
 

@@ -111,11 +111,11 @@ internal class Alerts(private val ctx: Context) {
             "watch" to (id==WATCH),"voice" to clip(id).exists(),"exact" to precise(),
             "last" to (if(id==WATCH)prefs.getString("watchState","Waiting for first check") else null))
     }
-    fun save(text:String, at:Long, watch:Boolean, audio:ByteArray?):Boolean {
+    fun save(text:String, at:Long, watch:Boolean, audio:ByteArray?, rate:Double):Boolean {
         require(allowed() && text.isNotBlank() && text.length<=220)
         require(watch || at>System.currentTimeMillis())
         val id=if(watch) WATCH else prefs.getInt("next",1000)
-        val row=JSONObject().put("id",id).put("text",text).put("at",at)
+        val row=JSONObject().put("id",id).put("text",text).put("at",at).put("rate",rate.coerceIn(0.7,1.3))
         try {
             if (audio!=null && audio.isNotEmpty()) clip(id).writeBytes(audio) else clip(id).delete()
             val edit=prefs.edit().putString("item.$id",row.toString())
@@ -195,7 +195,15 @@ internal class Alerts(private val ctx: Context) {
                 player.setOnCompletionListener {stop.run()}
                 player.setOnErrorListener {_,_,_->stop.run();true}
                 player.setOnPreparedListener {
-                    if (!ended && !sleep.active()) it.start() else stop.run()
+                    if (ended || sleep.active()) {
+                        stop.run()
+                    } else {
+                        val rate = JSONObject(data).optDouble("rate", 1.0).toFloat()
+                        runCatching {
+                            it.start()
+                            if (rate != 1f) it.playbackParams = it.playbackParams.setSpeed(rate).setPitch(1f)
+                        }.onFailure { if (!runCatching { player.isPlaying }.getOrDefault(false)) stop.run() }
+                    }
                 }
                 player.prepareAsync()
             }catch(_:Exception){stop.run()}

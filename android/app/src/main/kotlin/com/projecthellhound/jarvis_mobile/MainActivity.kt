@@ -88,7 +88,7 @@ class MainActivity : FlutterActivity() {
                                 alerts.dismissHeld(call.argument<List<String>>("ids").orEmpty())
                                 result.success(null)
                             }
-                            "saveAlert" -> result.success(alerts.save(call.argument<String>("text").orEmpty(),call.argument<Number>("at")!!.toLong(),call.argument<Boolean>("watch")==true,call.argument<ByteArray>("audio")))
+                            "saveAlert" -> result.success(alerts.save(call.argument<String>("text").orEmpty(),call.argument<Number>("at")!!.toLong(),call.argument<Boolean>("watch")==true,call.argument<ByteArray>("audio"),call.argument<Number>("rate")?.toDouble() ?: 1.0))
                             "listAlerts" -> result.success(alerts.list())
                             "cancelAlert" -> {alerts.cancel(call.argument<Int>("id")!!);result.success(null)}
                             "clearAlerts" -> {alerts.clear();result.success(null)}

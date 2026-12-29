@@ -346,7 +346,7 @@ class SettingsService {
     final prefs = await _getPrefs();
     final stored = prefs.getDouble(_prefSpeechSpeed) ?? kDefaultSpeechSpeed;
     // Older installations saved the former default when editing other settings.
-    if ((stored == .92 || stored == .97) &&
+    if ((stored == .92 || stored == .97 || stored == 1.12) &&
         !prefs.containsKey('paceSelected')) {
       return kDefaultSpeechSpeed;
     }

@@ -724,7 +724,8 @@ class _ChatScreenState extends State<ChatScreen>
     if (!mounted || turn != _turnId) return;
 
     _voiceService.setState(VoiceState.idle);
-    if (tool != null) {
+    final needsReasoning = tool?.kind == 'reason';
+    if (tool != null && !needsReasoning) {
       setState(() => _isStreaming = false);
       return _runTool(tool, text);
     }
@@ -737,7 +738,8 @@ class _ChatScreenState extends State<ChatScreen>
     final configuredModel = await widget.settingsService.getModel();
 
     if (!mounted || turn != _turnId) return;
-    final forcedDeep = _forceDeepNextMessage;
+    final forcedDeep =
+        routingMode == 'auto' && (_forceDeepNextMessage || needsReasoning);
     if (_forceDeepNextMessage) {
       setState(() => _forceDeepNextMessage = false);
     }
@@ -803,7 +805,10 @@ class _ChatScreenState extends State<ChatScreen>
       final effectiveExtra =
           (skipExtraFields || modelsRejectingExtra.contains(modelToUse))
               ? ''
-              : extraFields;
+              : chatFields(extraFields, modelToUse,
+                  deep: nvidia &&
+                      tierToUse == 'deep' &&
+                      (forcedDeep || routingMode == 'deep'));
       final initialTimeout =
           (tierToUse == 'deep') ? kDeepTimeout : kFastTimeout;
 

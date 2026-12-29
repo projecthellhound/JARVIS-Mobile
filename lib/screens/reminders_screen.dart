@@ -263,7 +263,8 @@ class _ReviewState extends State<_Review> {
         'text': text,
         'at': when.millisecondsSinceEpoch,
         'watch': widget.watch,
-        'audio': audio
+        'audio': audio?.audio,
+        'rate': audio?.rate ?? 1.0
       });
       if (!mounted) return;
       Navigator.pop(

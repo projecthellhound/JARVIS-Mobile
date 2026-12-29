@@ -186,6 +186,15 @@ const bool kDefaultStream = true;
 const String kDefaultExtraFields =
     '{"chat_template_kwargs":{"thinking":false}}';
 
+/// Only ask the built-in deep model to reason on deliberately deep turns.
+/// Preserve custom provider fields and leave routine speech on the fast path.
+String chatFields(String fields, String model, {required bool deep}) {
+  if (deep && model == kDefaultDeepModel && fields == kDefaultExtraFields) {
+    return '{"chat_template_kwargs":{"thinking":true}}';
+  }
+  return fields;
+}
+
 // ── System Prompt / Persona ──────────────────────────────────
 /// Shortened voice-friendly J.A.R.V.I.S. persona ported from
 /// narrative/jarvis_voice.py (lines 67-79, 214-218).
@@ -334,10 +343,8 @@ const String kDefaultFishModel = 's3-pro-free';
 /// Fish Audio REST TTS endpoint.
 const String kDefaultFishBaseUrl = 'https://api.fish.audio/v1/tts';
 
-/// Speech rate passed to Fish Audio as `prosody.speed`.
-///
-/// Calibrated with the current Fish voice for a conversational briefing.
-const double kDefaultSpeechSpeed = 1.12;
+/// Paid Fish uses server prosody. Free Fish is paced locally.
+const double kDefaultSpeechSpeed = 1.18;
 
 /// Bounds for the Settings slider; outside this the voice stops sounding human.
 const double kMinSpeechSpeed = 0.70;

@@ -451,7 +451,7 @@ class _AdvancedVoicesState extends State<AdvancedVoices> {
             if (mounted) setState(() => fishModel = v);
           }),
       Text(fishModel.endsWith('-free')
-          ? 'Free for testing within Fish limits. Uses the standard speed. If unavailable, Jarvis uses local speech.'
+          ? 'Free for testing within Fish limits. Speaking rate is applied on this phone. If unavailable, Jarvis uses local speech.'
           : 'This cloud model may charge your Fish account.'),
       const SizedBox(height: 16),
       TextField(

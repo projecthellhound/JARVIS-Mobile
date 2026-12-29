@@ -12,6 +12,7 @@ import '../nvidia_defaults.dart';
 import 'fish_audio_service.dart';
 import 'fish_audio_stream_service.dart';
 import 'pcm_player.dart';
+import 'speech_tempo.dart';
 import 'settings_service.dart';
 
 /// Join a recognizer session's text onto what earlier sessions produced.
@@ -135,6 +136,8 @@ class DefaultAudioPlayer implements IAudioPlayer {
 
   @override
   Future<void> play(Source source) => _player.play(source);
+
+  Future<void> rate(double speed) => _player.setPlaybackRate(speed);
 
   @override
   Future<void> stop() => _player.stop();
@@ -622,6 +625,9 @@ class VoiceService {
         }
       }();
 
+      final tempo =
+          model.endsWith('-free') && speed != 1 ? SpeechTempo(speed) : null;
+      var inputBytes = 0, playedBytes = 0;
       await for (final chunk in audio) {
         if (stale()) {
           socket.abort();
@@ -632,12 +638,23 @@ class VoiceService {
           debugPrint('[Amber] first PCM ${chunk.elapsed.inMilliseconds}ms');
         }
         heardAudio = true;
-        await player.feed(chunk.pcm);
+        final bytes = tempo?.add(chunk.pcm) ?? chunk.pcm;
+        inputBytes += chunk.pcm.length;
+        playedBytes += bytes.length;
+        if (bytes.isNotEmpty) await player.feed(bytes);
       }
 
       await pumping;
       if (stale()) return true;
 
+      if (tempo != null) {
+        final tail = tempo.add(Uint8List(0), last: true);
+        playedBytes += tail.length;
+        if (tail.isNotEmpty) await player.feed(tail);
+        if (stale()) return true;
+        debugPrint(
+            '[Jarvis] speech PCM $inputBytes to $playedBytes bytes at $speed');
+      }
       player.endOfSpeech();
       await player.waitUntilDone();
       if (spoken > 0) await _settingsService.recordFishUsage(spoken);
@@ -680,7 +697,7 @@ class VoiceService {
     }
 
     try {
-      _pace = await _settingsService.getSpeechSpeed();
+      final requested = await _settingsService.getSpeechSpeed();
       await for (final raw
           in _bufferStreamIntoSpeechChunks(input, wholeSentences: true)) {
         if (stale()) return;
@@ -688,7 +705,9 @@ class VoiceService {
         if (clean.isEmpty) continue;
         _words.addAll(clean.split(' '));
         final lang = speechLanguage(clean, locale);
+        _pace = lang == 'en' ? requested : requested.clamp(.85, 1.14);
         if (provider == 'eleven' && lang == 'en') {
+          _pace = requested.clamp(.7, 1.2);
           var heard = false;
           try {
             final key = await _settingsService.elevenKey();
@@ -713,12 +732,12 @@ class VoiceService {
         final voiceId =
             previewVoice ?? await _settingsService.playbackVoice(lang);
         if (stale()) return;
-        final audio = await offlineChannel
-            .invokeMapMethod<String, dynamic>('synthesize', {
+        final audio = await offlineChannel.invokeMapMethod<String, dynamic>(
+            'synthesize', {
           'text': clean,
           'language': lang,
           'voice': voiceId,
-          'speed': lang == 'en' ? _pace : _pace.clamp(.85, 1.05)
+          'speed': _pace
         }).timeout(const Duration(seconds: 45));
         if (stale()) return;
         await feed(audio!['rate'] as int, audio['pcm'] as Uint8List);
@@ -914,7 +933,8 @@ class VoiceService {
           audioResult.bytes!.isNotEmpty) {
         try {
           setState(VoiceState.speaking);
-          await _playAudioBytes(audioResult.bytes!);
+          await _playAudioBytes(audioResult.bytes!,
+              fishModel.endsWith('-free') ? speechSpeed : 1);
         } catch (e) {
           debugPrint('[VoiceService] Audio playback error: $e');
         }
@@ -1001,16 +1021,19 @@ class VoiceService {
   }
 
   /// Plays MP3 audio bytes sequentially.
-  Future<void> _playAudioBytes(Uint8List bytes) async {
+  Future<void> _playAudioBytes(Uint8List bytes, double speed) async {
     if (_isPlaybackCancelled) return;
     _currentPlaybackCompleter = Completer<void>();
 
+    final tempFile = File(
+        '${Directory.systemTemp.path}/jarvis_speech_${DateTime.now().microsecondsSinceEpoch}.mp3');
     try {
-      // Write to a temporary file for rock-solid playback across Android versions
-      final tempFile = File(
-          '${Directory.systemTemp.path}/jarvis_speech_${DateTime.now().microsecondsSinceEpoch}.mp3');
       await tempFile.writeAsBytes(bytes, flush: true);
 
+      if (_audioPlayer is DefaultAudioPlayer) {
+        await _audioPlayer.rate(speed);
+      }
+      if (_isPlaybackCancelled) return;
       await _audioPlayer.play(DeviceFileSource(tempFile.path));
       try {
         await _currentPlaybackCompleter!.future
@@ -1019,15 +1042,12 @@ class VoiceService {
         debugPrint(
             '[VoiceService] Audio playback timed out waiting for platform completion');
       }
-
-      // Clean up temporary file
-      try {
-        if (await tempFile.exists()) {
-          await tempFile.delete();
-        }
-      } catch (_) {}
     } catch (e) {
       debugPrint('[VoiceService] Audio playback error: $e');
+    } finally {
+      try {
+        if (await tempFile.exists()) await tempFile.delete();
+      } catch (_) {}
     }
   }
 

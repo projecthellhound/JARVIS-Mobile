@@ -38,7 +38,8 @@ class Reminders {
         .takeBytes();
   }
 
-  static Future<Uint8List> render(SettingsService settings, String line) async {
+  static Future<({Uint8List audio, double rate})> render(
+      SettingsService settings, String line) async {
     final lang = speechLanguage(line, await settings.getSttLanguage());
     final provider = await settings.speechProvider();
     final speed = await settings.getSpeechSpeed();
@@ -46,15 +47,16 @@ class Reminders {
       final client = http.Client();
       try {
         if (provider == 'fish' && !await settings.isFishDailyCapReached()) {
+          final model = await settings.getFishModel();
           final clip = await FishAudioService(client: client).synthesize(
               apiKey: await settings.getFishApiKey(),
               text: line,
               voiceId: await settings.getFishVoiceId(),
-              model: await settings.getFishModel(),
+              model: model,
               speed: speed);
           if (clip.length > 128) {
             await settings.recordFishUsage(line.length);
-            return clip;
+            return (audio: clip, rate: model.endsWith('-free') ? speed : 1.0);
           }
         } else if (provider == 'eleven') {
           final v = await settings.elevenVoice();
@@ -67,7 +69,9 @@ class Reminders {
               speed)) {
             pcm.add(chunk);
           }
-          if (pcm.length > 128) return wav(pcm.takeBytes(), 24000);
+          if (pcm.length > 128) {
+            return (audio: wav(pcm.takeBytes(), 24000), rate: 1.0);
+          }
         }
       } catch (_) {
         // Use the user's downloaded voice if cloud synthesis fails.
@@ -80,9 +84,12 @@ class Reminders {
       'text': line,
       'language': lang,
       'voice': await settings.playbackVoice(lang),
-      'speed': speed
+      'speed': lang == 'en' ? speed : speed.clamp(.85, 1.14)
     }).timeout(const Duration(seconds: 20));
-    return wav(clip!['pcm'] as Uint8List, clip['rate'] as int);
+    return (
+      audio: wav(clip!['pcm'] as Uint8List, clip['rate'] as int),
+      rate: 1.0
+    );
   }
 
   static Future<String> announcement(
