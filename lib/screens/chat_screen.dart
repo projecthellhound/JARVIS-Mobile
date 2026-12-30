@@ -1,3 +1,4 @@
+import '../services/work_progress.dart';
 import 'setup_tour.dart';
 import '../widgets/quiet_hours.dart';
 import 'reminders_screen.dart';
@@ -363,10 +364,133 @@ class _ChatScreenState extends State<ChatScreen>
     });
   }
 
+  WorkProgress? _work;
+  WorkProgress? _checking;
+  DateTime? _lastUpdate;
+  bool get _canCheck => _isStreaming && _work != null && !_work!.ready;
+  bool get _foreground =>
+      mounted &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  void _startWork(String phase, String locale, String address,
+      {bool speak = true}) {
+    _work?.cancel();
+    _work = WorkProgress(phase, (w) {
+      if (!identical(w, _work) || !_foreground || _isHoldingMic) return;
+      final last = _lastUpdate;
+      if (last != null && DateTime.now().difference(last).inSeconds < 10) {
+        return;
+      }
+      _announce(w);
+    },
+        locale: locale,
+        address: address,
+        speak: speak,
+        delay: Duration(milliseconds: phase == 'routing' ? 4000 : 2800));
+  }
+
+  void _announce(WorkProgress w, {bool asked = false}) {
+    if (!identical(w, _work) || !_foreground || _isHoldingMic) return;
+    final line = w.line(asked: asked);
+    _lastUpdate = DateTime.now();
+    setState(() => _activity = line);
+    if (asked) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(line), duration: const Duration(seconds: 2)));
+    }
+    if (_speakerMuted || !w.speak || w.ready) return;
+    w.speech = _voiceService.speakText(line).catchError((_) {});
+  }
+
+  Future<void> _finishWork() async {
+    final w = _work;
+    if (w == null) return;
+    await w.complete();
+    if (!mounted || !identical(w, _work)) return;
+    if (w.speech != null) {
+      if (_voiceService.state == VoiceState.speaking) {
+        try {
+          await w.speech!.timeout(const Duration(seconds: 5));
+        } on TimeoutException {
+          if (identical(w, _work)) await _voiceService.stopPlayback();
+        }
+      } else {
+        await _voiceService.stopPlayback();
+      }
+    }
+    if (mounted && identical(_work, w)) {
+      setState(() {
+        _work = null;
+        _activity = null;
+      });
+    }
+  }
+
+  void _resumeWork() {
+    final w = _checking;
+    _checking = null;
+    w?.resume();
+    if (mounted &&
+        identical(w, _work) &&
+        w != null &&
+        !_isHoldingMic &&
+        w.speech == null) {
+      _voiceService.setState(VoiceState.thinking);
+    }
+  }
+
+  Future<void> _checkIn(String text, {bool spoken = false}) async {
+    final w = _checking ?? _work;
+    if (w == null || !identical(w, _work)) return;
+    if (!spoken) {
+      if (!w.check()) return;
+      _checking = w;
+      await _voiceService.stopPlayback();
+    }
+    w.speech = null;
+    if (!mounted || !identical(w, _checking)) return;
+    try {
+      final choice = text.isEmpty
+          ? 'status'
+          : await TaskRouter.interruption(widget.settingsService, text);
+      if (!mounted || !identical(w, _checking)) return;
+      if (choice == 'cancel') {
+        _stopStreaming();
+        return;
+      }
+      if (choice == 'other') {
+        _inputCtl.text = text;
+        setState(() => _voiceMode = false);
+        _settleReveal(true);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'I kept your new question in the chat box. Send it after this task or tap Stop.')));
+      } else {
+        _announce(w, asked: true);
+      }
+    } finally {
+      if (identical(w, _checking)) _resumeWork();
+    }
+  }
+
+  Future<void> _beginAnswer(int turn, StreamController<String> audio) async {
+    await _finishWork();
+    if (!mounted || turn != _turnId || _speakerMuted) return;
+    await _voiceService.speakChunks(audio.stream);
+  }
+
   Future<void> _sendMessage() async {
     final text = _inputCtl.text.trim();
     if (text.isEmpty) return;
+    if (_isStreaming && (!_canCheck || _checking != null)) return;
     _inputCtl.clear();
+    if (_canCheck) {
+      await _checkIn(text);
+      return;
+    }
     await _sendUserQuery(text, isVoice: false);
   }
 
@@ -533,16 +657,10 @@ class _ChatScreenState extends State<ChatScreen>
     final narrate =
         speakPrivate && await widget.settingsService.getSpeakReplies();
     if (!mounted || turn != _turnId) return;
-    // One speech stream keeps the progress line and result in order.
-    // The tool starts immediately, without waiting for synthesis.
-    final narration = activity != null && !_speakerMuted && narrate
-        ? StreamController<String>()
-        : null;
-    if (narration != null) {
-      _ttsStreamController = narration;
-      unawaited(_voiceService.speakChunks(narration.stream));
-      narration.add('$activity ');
-    }
+    final stage = tool.kind == 'report' ? 'search' : tool.kind;
+    final address = await widget.settingsService.getAddress();
+    if (!mounted || turn != _turnId) return;
+    _startWork(stage, locale, address, speak: narrate);
     setState(() {
       _activity = activity;
       _activeModel = '';
@@ -577,10 +695,8 @@ class _ChatScreenState extends State<ChatScreen>
             'System', 'I couldn’t read this phone’s status. Please try again.');
       }
     } else if (tool.kind == 'identity') {
-      final corrected = _messages.reversed
-          .skip(1)
-          .take(1)
-          .any((m) => m.contextText.startsWith('[Earlier reply'));
+      final corrected =
+          _messages.reversed.skip(1).take(1).any((m) => m.rejectedIdentity);
       result = card(
           'Jarvis',
           switch (locale.split('-').first) {
@@ -592,6 +708,19 @@ class _ChatScreenState extends State<ChatScreen>
                 ? 'I’m Jarvis, your personal AI assistant. I confused my name with the model behind me earlier. My mistake.'
                 : 'I’m Jarvis, your personal AI assistant. What’s on your mind?'
           });
+    } else if (tool.kind == 'limits') {
+      result = card('Jarvis',
+          'I can search the web and compare excerpts, but I can miss sources or get facts wrong. I remember recent chats on this phone, not every conversation forever. I can check your calendar with permission and monitor linked Gmail for possible job updates. Android can delay background checks. I can’t make calls, send texts, or control arbitrary apps.');
+    } else if (tool.kind == 'repeat user') {
+      final previous = _messages.reversed
+          .skip(1)
+          .where((m) => m.role == 'user' && !m.interrupted)
+          .firstOrNull;
+      result = card(
+          'Jarvis',
+          previous == null
+              ? 'I don’t have an earlier question in this chat.'
+              : 'I heard, “${previous.content}”');
     } else if (tool.kind == 'abilities') {
       result = card('Jarvis',
           'This phone is my system. I can check its battery and storage, schedule spoken reminders, help set timers and alarms, read your schedule, look up the weather or search the web. What shall we tackle first?');
@@ -601,7 +730,7 @@ class _ChatScreenState extends State<ChatScreen>
           'I’m Jarvis. Your current AI provider is ${provider.label}.');
     } else if (tool.kind == 'gmail') {
       result = await _inbox(tool, turn);
-    } else if (tool.kind == 'search') {
+    } else if (tool.kind == 'search' || tool.kind == 'report') {
       hits = await SpokenSearch.find(tool.query);
       if (!mounted || turn != _turnId) return;
       if (hits.isEmpty) {
@@ -611,11 +740,17 @@ class _ChatScreenState extends State<ChatScreen>
       } else {
         final client = NvidiaApiService();
         _activeApiService = client;
+        final detailed = tool.kind == 'report';
+        _work?.stage = detailed ? 'report' : 'sources';
+        setState(() => _activity = detailed
+            ? 'Putting the report together…'
+            : 'Reviewing search results…');
         String summary = '';
         try {
           summary = await SpokenSearch.explain(
-                  tool.query, hits, widget.settingsService, client)
-              .timeout(const Duration(seconds: 16));
+                  tool.query, hits, widget.settingsService, client,
+                  detailed: detailed, request: request)
+              .timeout(const Duration(seconds: 45));
         } catch (_) {
           // Network errors still leave us with the original result excerpts.
         } finally {
@@ -632,7 +767,9 @@ class _ChatScreenState extends State<ChatScreen>
       result = await tool.run(locale);
     }
     if (!mounted || turn != _turnId) return;
-    if (narration == null) _voiceService.setState(VoiceState.idle);
+    await _finishWork();
+    if (!mounted || turn != _turnId) return;
+    _voiceService.setState(VoiceState.idle);
     final answer = result ??
         card(
             'Device',
@@ -664,15 +801,7 @@ class _ChatScreenState extends State<ChatScreen>
     _scrollToBottom(force: true);
     unawaited(widget.settingsService.saveHistory(List.of(_messages)));
     _activity = null;
-    if (narration != null) {
-      if (!narration.isClosed) {
-        if (!_speakerMuted) narration.add(answer.text);
-        unawaited(narration.close());
-      }
-      if (identical(narration, _ttsStreamController)) {
-        _ttsStreamController = null;
-      }
-    } else if (!_speakerMuted && narrate) {
+    if (!_speakerMuted && narrate && _foreground) {
       unawaited(_voiceService.speakText(answer.text));
     } else if (_reveal.value < .5 && _voiceMode) {
       _settleReveal(true);
@@ -683,6 +812,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (text.isEmpty || _isStreaming) return;
     _panel = null;
     _activity = null;
+    _lastUpdate = null;
     final apiKey = await widget.settingsService.getApiKey();
     if (!mounted) return;
     if (apiKey.isEmpty) {
@@ -708,6 +838,10 @@ class _ChatScreenState extends State<ChatScreen>
     await _voiceService.stopPlayback();
     if (!mounted || turn != _turnId) return;
     _voiceService.setState(VoiceState.thinking);
+    final language = await widget.settingsService.getSttLanguage();
+    final name = await widget.settingsService.getAddress();
+    if (!mounted || turn != _turnId) return;
+    setState(() => _startWork('routing', language, name));
     final client = NvidiaApiService();
     _activeApiService = client;
     AssistantTool? tool;
@@ -723,6 +857,8 @@ class _ChatScreenState extends State<ChatScreen>
     }
     if (!mounted || turn != _turnId) return;
 
+    await _finishWork();
+    if (!mounted || turn != _turnId) return;
     _voiceService.setState(VoiceState.idle);
     final needsReasoning = tool?.kind == 'reason';
     if (tool != null && !needsReasoning) {
@@ -787,11 +923,10 @@ class _ChatScreenState extends State<ChatScreen>
     final maxTurns = await widget.settingsService.getMaxTurns();
 
     if (turn != _turnId || !mounted) return;
-    // Set up TTS streaming pipeline
-    _ttsStreamController = StreamController<String>();
-    if (!_speakerMuted) {
-      _voiceService.speakChunks(_ttsStreamController!.stream);
-    }
+    setState(
+        () => _startWork(needsReasoning ? 'reason' : 'chat', language, name));
+    _ttsStreamController = null;
+    _voiceService.setState(VoiceState.thinking);
 
     Future<void> executeStream({
       required String modelToUse,
@@ -946,9 +1081,13 @@ class _ChatScreenState extends State<ChatScreen>
 
             if (!inReasoning) {
               currentAnswer += delta;
-              if (!_speakerMuted &&
-                  _ttsStreamController != null &&
-                  !_ttsStreamController!.isClosed) {
+              if (_ttsStreamController == null &&
+                  currentAnswer.trim().isNotEmpty) {
+                final audio = StreamController<String>();
+                _ttsStreamController = audio;
+                unawaited(_beginAnswer(turn, audio));
+              }
+              if (!_speakerMuted && _ttsStreamController?.isClosed == false) {
                 _ttsStreamController!.add(delta);
               }
               final cleanDisplay = stripReasoning(currentAnswer);
@@ -1007,6 +1146,9 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _stopStreaming({bool stopAudio = true}) {
+    _work?.cancel();
+    _work = null;
+    _checking = null;
     // Retire the turn first. Anything still in flight — a streamed token, a
     // synthesis response already on the wire — checks this id before it is
     // allowed to touch the transcript or the speakers, so a late arrival
@@ -1032,6 +1174,12 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _finishTurn(String text, {String? tier, bool interrupted = false}) {
+    if (_ttsStreamController == null) {
+      _work?.cancel();
+      _work = null;
+      _activity = null;
+      if (!_isHoldingMic) unawaited(_voiceService.stopPlayback());
+    }
     _cancelSubscription();
     _activeApiService?.dispose();
     _activeApiService = null;
@@ -1075,8 +1223,12 @@ class _ChatScreenState extends State<ChatScreen>
 
   Future<void> _handlePointerDown(PointerDownEvent event) async {
     // If speaking or streaming, tapping the mic acts as barge-in
-    if (_isHoldingMic) return;
-    if (_voiceService.state != VoiceState.idle || _isStreaming) {
+    if (_isHoldingMic || _checking != null) return;
+    if (_canCheck) {
+      if (!_work!.check()) return;
+      _checking = _work;
+      _checking!.speech = null;
+    } else if (_voiceService.state != VoiceState.idle || _isStreaming) {
       HapticFeedback.mediumImpact();
       _stopStreaming(stopAudio: false);
       signal(Phase.interrupted);
@@ -1105,6 +1257,7 @@ class _ChatScreenState extends State<ChatScreen>
     );
     if (!started && mounted && _micPointer == event.pointer && _isHoldingMic) {
       _isHoldingMic = false;
+      _resumeWork();
       signal(Phase.error);
     }
   }
@@ -1132,6 +1285,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (_isSlidingToCancel) {
       HapticFeedback.lightImpact();
       await _voiceService.cancelListening();
+      _resumeWork();
       if (mounted) {
         setState(() {
           _isHoldingMic = false;
@@ -1150,6 +1304,14 @@ class _ChatScreenState extends State<ChatScreen>
         });
       }
       if (!mounted || _micPointer != event.pointer) return;
+      if (_checking != null) {
+        if (transcript.trim().isEmpty) {
+          _resumeWork();
+        } else {
+          await _checkIn(transcript.trim(), spoken: true);
+        }
+        return;
+      }
       if (transcript.trim().isEmpty) {
         signal(Phase.error);
         _voiceService.onNotice?.call(
@@ -1163,6 +1325,7 @@ class _ChatScreenState extends State<ChatScreen>
   Future<void> _handlePointerCancel(PointerCancelEvent event) async {
     if (!_isHoldingMic || event.pointer != _micPointer) return;
     await _voiceService.cancelListening();
+    _resumeWork();
     if (mounted) {
       setState(() {
         _isHoldingMic = false;
@@ -1201,6 +1364,7 @@ class _ChatScreenState extends State<ChatScreen>
       _away = DateTime.now();
       _briefPending = false;
       _micPointer = null;
+      _resumeWork();
       if (_briefPlaying) unawaited(_voiceService.stopPlayback());
       unawaited(widget.settingsService.recordActivity(DateTime.now()));
     }
@@ -1216,6 +1380,9 @@ class _ChatScreenState extends State<ChatScreen>
 
   @override
   void dispose() {
+    _work?.cancel();
+    _work = null;
+    _checking = null;
     WidgetsBinding.instance.removeObserver(this);
     _cancelSubscription();
     _activeApiService?.dispose();
@@ -1805,7 +1972,8 @@ class _ChatScreenState extends State<ChatScreen>
       }
     } else if (voiceState != VoiceState.speaking &&
         (_isStreaming || voiceState == VoiceState.thinking)) {
-      statusText = _activity ?? 'THINKING...';
+      statusText =
+          _canCheck ? 'HOLD MIC FOR STATUS' : (_activity ?? 'THINKING...');
       statusColor = HudTheme.orange;
     } else if (voiceState == VoiceState.speaking) {
       statusText = 'SPEAKING... (Tap to interrupt)';
@@ -1824,11 +1992,17 @@ class _ChatScreenState extends State<ChatScreen>
             _settleReveal(true);
           },
           icon: const Icon(Icons.keyboard_outlined)),
-      IconButton(
-          tooltip: 'Quick actions',
-          onPressed: _quickActions,
-          icon: Icon(Icons.grid_view_rounded,
-              color: _forceDeepNextMessage ? Colors.white : amber)),
+      if (_isStreaming)
+        IconButton(
+            tooltip: 'Stop response',
+            onPressed: _stopStreaming,
+            icon: const Icon(Icons.stop))
+      else
+        IconButton(
+            tooltip: 'Quick actions',
+            onPressed: _quickActions,
+            icon: Icon(Icons.grid_view_rounded,
+                color: _forceDeepNextMessage ? Colors.white : amber)),
       Listener(
           onPointerDown: _handlePointerDown,
           onPointerMove: _handlePointerMove,
@@ -1836,7 +2010,8 @@ class _ChatScreenState extends State<ChatScreen>
           onPointerCancel: _handlePointerCancel,
           behavior: HitTestBehavior.opaque,
           child: Center(
-              child: Icon(isBusy ? Icons.stop : Icons.mic_none, size: 30))),
+              child: Icon(isBusy && !_canCheck ? Icons.stop : Icons.mic_none,
+                  size: 30))),
       IconButton(
           tooltip: 'Transcript',
           onPressed: () {
@@ -1984,30 +2159,37 @@ class _ChatScreenState extends State<ChatScreen>
               },
             ),
 
-            // Force Deep toggle button
-            IconButton(
-              icon: Icon(
-                Icons.psychology,
-                color: _forceDeepNextMessage
-                    ? HudTheme.orange
-                    : HudTheme.textMuted,
-                size: 22,
+            if (_canCheck)
+              IconButton(
+                  icon:
+                      const Icon(Icons.pending_actions, color: HudTheme.orange),
+                  tooltip: 'Check progress',
+                  onPressed: () => _checkIn(''))
+            else
+              IconButton(
+                icon: Icon(
+                  Icons.psychology,
+                  color: _forceDeepNextMessage
+                      ? HudTheme.orange
+                      : HudTheme.textMuted,
+                  size: 22,
+                ),
+                tooltip: _forceDeepNextMessage
+                    ? 'Deep route forced'
+                    : 'Force Deep route for next turn',
+                onPressed: () {
+                  setState(
+                      () => _forceDeepNextMessage = !_forceDeepNextMessage);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(_forceDeepNextMessage
+                          ? 'Deep route forced for next message'
+                          : 'Auto routing restored'),
+                      duration: const Duration(seconds: 1),
+                    ),
+                  );
+                },
               ),
-              tooltip: _forceDeepNextMessage
-                  ? 'Deep route forced'
-                  : 'Force Deep route for next turn',
-              onPressed: () {
-                setState(() => _forceDeepNextMessage = !_forceDeepNextMessage);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(_forceDeepNextMessage
-                        ? 'Deep route forced for next message'
-                        : 'Auto routing restored'),
-                    duration: const Duration(seconds: 1),
-                  ),
-                );
-              },
-            ),
             const SizedBox(width: 4),
 
             // Message input field
@@ -2030,6 +2212,11 @@ class _ChatScreenState extends State<ChatScreen>
             const SizedBox(width: 8),
 
             // Send / Stop button
+            if (_canCheck)
+              IconButton(
+                  tooltip: 'Ask about progress',
+                  icon: const Icon(Icons.arrow_upward, color: HudTheme.orange),
+                  onPressed: _sendMessage),
             if (_isStreaming || _voiceService.state != VoiceState.idle)
               IconButton(
                 style: IconButton.styleFrom(

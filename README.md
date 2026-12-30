@@ -45,7 +45,7 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 Replay the spoken walkthrough in **Settings → Guided setup**. Choose your own sleep and wake times in **Settings → Reminders → Quiet hours**. Routine alerts wait silently until you return. Android Clock alarms still work.
 
-Jarvis checks intent before actions and asks for missing details. NVIDIA Auto can send complex questions to the deep model. Change the 1.18× default in **Settings → Speaking rate**. Free Fish speech is paced on your phone.
+Quick replies skip progress announcements. While Jarvis is working, hold the mic to ask for an update or tap the status button in chat. Stop cancels the request. Detailed research uses web search excerpts and links to the sources. NVIDIA Auto can send complex questions to the deep model. Change the 1.12× default in **Settings → Speaking rate**. Free Fish speech is paced on your phone.
 
 [Connect Gmail](GMAIL.md)
 

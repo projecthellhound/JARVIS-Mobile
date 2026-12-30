@@ -344,7 +344,7 @@ const String kDefaultFishModel = 's3-pro-free';
 const String kDefaultFishBaseUrl = 'https://api.fish.audio/v1/tts';
 
 /// Paid Fish uses server prosody. Free Fish is paced locally.
-const double kDefaultSpeechSpeed = 1.18;
+const double kDefaultSpeechSpeed = 1.12;
 
 /// Bounds for the Settings slider; outside this the voice stops sounding human.
 const double kMinSpeechSpeed = 0.70;
