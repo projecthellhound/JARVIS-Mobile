@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.7.1-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.7.2-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,7 +41,7 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-**1.7.1** · Quicker speech, guided setup and quiet hours.
+**1.7.2** · Ask Jarvis to repeat your last question, even after a web report.
 
 Replay the spoken walkthrough in **Settings → Guided setup**. Choose your own sleep and wake times in **Settings → Reminders → Quiet hours**. Routine alerts wait silently until you return. Android Clock alarms still work.
 

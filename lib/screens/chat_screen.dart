@@ -657,6 +657,9 @@ class _ChatScreenState extends State<ChatScreen>
     final narrate =
         speakPrivate && await widget.settingsService.getSpeakReplies();
     if (!mounted || turn != _turnId) return;
+    final priorQuestion = tool.kind == 'repeat user'
+        ? TaskRouter.previousQuestion(_messages)
+        : null;
     final stage = tool.kind == 'report' ? 'search' : tool.kind;
     final address = await widget.settingsService.getAddress();
     if (!mounted || turn != _turnId) return;
@@ -712,15 +715,18 @@ class _ChatScreenState extends State<ChatScreen>
       result = card('Jarvis',
           'I can search the web and compare excerpts, but I can miss sources or get facts wrong. I remember recent chats on this phone, not every conversation forever. I can check your calendar with permission and monitor linked Gmail for possible job updates. Android can delay background checks. I can’t make calls, send texts, or control arbitrary apps.');
     } else if (tool.kind == 'repeat user') {
-      final previous = _messages.reversed
-          .skip(1)
-          .where((m) => m.role == 'user' && !m.interrupted)
-          .firstOrNull;
-      result = card(
-          'Jarvis',
-          previous == null
-              ? 'I don’t have an earlier question in this chat.'
-              : 'I heard, “${previous.content}”');
+      final quote = switch (locale.split('-').first) {
+        'ta' => priorQuestion == null
+            ? 'இந்த உரையாடலில் இதற்கு முன் கேள்வி எதுவும் இல்லை.'
+            : 'நீங்கள் கேட்டது, “$priorQuestion”',
+        'ml' => priorQuestion == null
+            ? 'ഈ ചാറ്റിൽ ഇതിന് മുമ്പ് ഒരു ചോദ്യവുമില്ല.'
+            : 'നിങ്ങൾ ചോദിച്ചത്, “$priorQuestion”',
+        _ => priorQuestion == null
+            ? 'I don’t have an earlier question in this chat.'
+            : 'You asked, “$priorQuestion”',
+      };
+      result = card('Jarvis', quote);
     } else if (tool.kind == 'abilities') {
       result = card('Jarvis',
           'This phone is my system. I can check its battery and storage, schedule spoken reminders, help set timers and alarms, read your schedule, look up the weather or search the web. What shall we tackle first?');
