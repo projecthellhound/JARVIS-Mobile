@@ -60,6 +60,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _deepModelCtl = TextEditingController();
   String _routingMode = 'auto';
   bool _hudSounds = true;
+  double _effectsLevel = .6;
+  String _startupMode = 'full';
   bool _speakAgenda = false;
   bool _speakReplies = true;
   bool _preferOfflineRecognition = false;
@@ -127,6 +129,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     _hudSounds = prefs.getBool('hudSounds') ?? true;
+    _startupMode = prefs.getString('startupMode') ?? 'full';
+    _effectsLevel = prefs.getDouble('effectsLevel') ?? .6;
     _speakAgenda = prefs.getBool('speakAgenda') ?? false;
     final gain = await widget.settingsService.getVolume();
     final pace = await widget.settingsService.getSpeechSpeed();
@@ -674,11 +678,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       builder: (_) =>
                           RemindersScreen(widget.settingsService)))),
           const GmailSettings(),
+          DropdownButtonFormField<String>(
+              key: ValueKey(_startupMode),
+              initialValue: _startupMode,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Startup briefing'),
+              items: const [
+                DropdownMenuItem(
+                    value: 'full', child: Text('Full introduction')),
+                DropdownMenuItem(
+                    value: 'short', child: Text('Systems check only')),
+                DropdownMenuItem(
+                    value: 'off', child: Text('Skip introduction')),
+              ],
+              onChanged: (v) async {
+                if (v == null) return;
+                setState(() => _startupMode = v);
+                await (await SharedPreferences.getInstance())
+                    .setString('startupMode', v);
+              }),
           _SettingSwitch(
               contentPadding: EdgeInsets.zero,
               title: const Text('Animation sounds'),
-              subtitle:
-                  const Text('Play sounds as the suit appears and closes.'),
+              subtitle: const Text(
+                  'Subtle cues for startup, navigation and the hologram. Silent while listening.'),
               value: _hudSounds,
               onChanged: (v) async {
                 setState(() => _hudSounds = v);
@@ -686,6 +709,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     .setBool('hudSounds', v);
               }),
           const SizedBox(height: 16),
+          if (_hudSounds) ...[
+            Text('Effects volume   ${(_effectsLevel * 100).round()}%'),
+            Slider(
+                value: _effectsLevel,
+                divisions: 20,
+                onChanged: (v) => setState(() => _effectsLevel = v),
+                onChangeEnd: (v) async {
+                  await (await SharedPreferences.getInstance())
+                      .setDouble('effectsLevel', v);
+                }),
+          ],
           _buildSectionHeader('VOICE & LANGUAGE'),
           Text('Voice volume   ${(_gain * 100).round()}%'),
           Slider(
@@ -700,11 +734,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const Text('Volume boost is on. Loud peaks are limited.',
                 style: TextStyle(fontSize: 12, color: HudTheme.orange)),
           Text('Speaking rate   ${_pace.toStringAsFixed(2)}×'),
+          const Text('Applies to the introduction, chat and Live voice.'),
           Slider(
               value: _pace,
               min: kMinSpeechSpeed,
               max: kMaxSpeechSpeed,
-              divisions: 30,
+              divisions: 8,
               onChanged: (v) => setState(() => _pace = v),
               onChangeEnd: widget.settingsService.setSpeechSpeed),
           DropdownButtonFormField<String>(

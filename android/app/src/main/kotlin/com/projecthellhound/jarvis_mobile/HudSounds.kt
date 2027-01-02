@@ -27,28 +27,69 @@ class HudSounds {
             (env * level * wave).toInt().toShort()
         }
 
+    // Short, airy mechanical swipes. A deterministic noise source feeds
+    // a moving bandpass. The envelope reaches zero at both ends.
+    private fun sweep(ms: Int, rising: Boolean): ShortArray {
+        var seed = 437
+        var low = 0.0
+        var band = 0.0
+        val count = rate * ms / 1000
+        return ShortArray(count) { i ->
+            seed = seed * 1664525 + 1013904223
+            val u = i.toDouble() / (count - 1)
+            val p = if (rising) u else 1 - u
+            val f = 2 * sin(PI * (670 + 2460 * p * p) / rate)
+            low += f * band
+            band += f * (seed / 2147483648.0 - low - .42 * band)
+            (band * sin(PI * u) * 4100).toInt().coerceIn(-12000,12000).toShort()
+        }
+    }
+
     private fun gap(ms: Int) = ShortArray(rate * ms / 1000)
     private val cues by lazy {
         mapOf(
-            "scan" to (chirp(1850.0, 2400.0, 60, 3500.0) + gap(27) +
-                chirp(2740.0, 2750.0, 125, 5800.0) + gap(16) +
-                chirp(2850.0, 2780.0, 125, 3200.0)),
-            // The ring settles first, followed by two distinct confirmation ticks.
-            "ready" to (chirp(2080.0, 2220.0, 220, 2800.0) + gap(360) +
-                chirp(2790.0, 2780.0, 118, 3500.0) + gap(125) +
-                chirp(2750.0, 2720.0, 115, 5100.0) + gap(27) +
-                chirp(3500.0, 3450.0, 145, 3900.0)),
-            "close" to (chirp(2750.0, 2740.0, 48, 5900.0) +
-                chirp(2980.0, 360.0, 146, 6100.0, 1.45))
+            "boot" to (chirp(330.0, 1050.0, 220, 2800.0, 1.45) +
+                chirp(1460.0, 1510.0, 108, 2100.0)),
+            "resolve" to sweep(285, true),
+            "dock" to (sweep(86, false) + chirp(1720.0, 1610.0, 66, 2100.0)),
+            "expand" to chirp(720.0, 1490.0, 109, 2100.0),
+            "collapse" to chirp(1510.0, 660.0, 101, 1750.0),
+            "scan" to (sweep(330, true) + gap(18) +
+                chirp(2640.0, 2710.0, 119, 3700.0)),
+            "ready" to (chirp(2710.0, 2740.0, 81, 3500.0) + gap(76) +
+                chirp(2840.0, 2740.0, 122, 2950.0)),
+            "close" to (chirp(2720.0, 2690.0, 45, 3100.0) +
+                sweep(250, false)),
+            "error" to chirp(584.0, 380.0, 180, 3500.0)
         )
     }
+    init { worker.execute { cues.size } }
 
-    fun stop() { generation++ }
+    @Volatile private var volume = .6f
+    private var priority = 0
+    private var busyUntil = 0L
+    private var last = ""
+    private var lastAt = 0L
+    fun stop() { generation++; busyUntil = 0L }
     fun dispose() { stop(); worker.shutdownNow() }
 
-    fun play(name: String) {
+    // Called on the platform thread. Only one native audio track is live.
+    fun update(name: String, gain: Float, speech: Boolean) {
+        volume = gain.coerceIn(0f, 1f) * (if (speech) .30f else 1f)
+        if (name == "stop" || volume == 0f) { stop(); return }
+        if (worker.isShutdown || name == "mix") return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val rank = when(name) {
+            "error" -> 3
+            "ready", "scan", "close" -> 2
+            else -> 1
+        }
+        if ((name == last && now - lastAt < 320) || (now < busyUntil && rank < priority)) return
+        last = name
+        lastAt = now
+        priority = rank
+        busyUntil = now + 280
         val id = ++generation
-        if (worker.isShutdown) return
         worker.execute {
             val samples = cues[name] ?: return@execute
             if (generation != id) return@execute
@@ -64,9 +105,15 @@ class HudSounds {
                 audio = track
                 track.write(samples, 0, samples.size)
                 if (generation != id) return@execute
+                var mix = volume
+                track.setVolume(mix)
                 track.play()
                 repeat(samples.size * 100 / rate + 12) {
                     if (id != generation || track.playbackHeadPosition >= samples.size) return@execute
+                    if (mix != volume) {
+                        mix = volume
+                        track.setVolume(mix)
+                    }
                     Thread.sleep(10)
                 }
             } catch (_: Exception) {

@@ -64,7 +64,8 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "sound" -> {
                     val name = call.argument<String>("name").orEmpty()
-                    if (name == "stop") sounds.stop() else sounds.play(name)
+                    sounds.update(name, call.argument<Number>("gain")?.toFloat() ?: .6f,
+                        call.argument<Boolean>("speech") == true)
                     result.success(null)
                     return@setMethodCallHandler
                 }
@@ -88,7 +89,7 @@ class MainActivity : FlutterActivity() {
                                 alerts.dismissHeld(call.argument<List<String>>("ids").orEmpty())
                                 result.success(null)
                             }
-                            "saveAlert" -> result.success(alerts.save(call.argument<String>("text").orEmpty(),call.argument<Number>("at")!!.toLong(),call.argument<Boolean>("watch")==true,call.argument<ByteArray>("audio"),call.argument<Number>("rate")?.toDouble() ?: 1.0))
+                            "saveAlert" -> result.success(alerts.save(call.argument<String>("text").orEmpty(),call.argument<Number>("at")!!.toLong(),call.argument<Boolean>("watch")==true,call.argument<ByteArray>("audio"),call.argument<Number>("rate")?.toDouble() ?: 1.0, call.argument<Boolean>("allowDuringQuiet") == true))
                             "listAlerts" -> result.success(alerts.list())
                             "cancelAlert" -> {alerts.cancel(call.argument<Int>("id")!!);result.success(null)}
                             "clearAlerts" -> {alerts.clear();result.success(null)}

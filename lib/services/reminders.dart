@@ -1,3 +1,4 @@
+import 'fish_profile.dart';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'assistant_tools.dart';
@@ -47,16 +48,22 @@ class Reminders {
       final client = http.Client();
       try {
         if (provider == 'fish' && !await settings.isFishDailyCapReached()) {
-          final model = await settings.getFishModel();
-          final clip = await FishAudioService(client: client).synthesize(
-              apiKey: await settings.getFishApiKey(),
+          final key = await settings.getFishApiKey();
+          final model = await settings.fishTier
+              .resolve(await settings.getFishModel(), key);
+          final clip = await FishAudioService(client: client).render(
+              apiKey: key,
+              onFree: settings.fishTier.denied,
               text: line,
               voiceId: await settings.getFishVoiceId(),
               model: model,
               speed: speed);
-          if (clip.length > 128) {
+          if (clip.bytes.length > 128) {
             await settings.recordFishUsage(line.length);
-            return (audio: clip, rate: model.endsWith('-free') ? speed : 1.0);
+            return (
+              audio: clip.bytes,
+              rate: localFishRate(clip.model) ? speed : 1.0
+            );
           }
         } else if (provider == 'eleven') {
           final v = await settings.elevenVoice();
@@ -84,7 +91,7 @@ class Reminders {
       'text': line,
       'language': lang,
       'voice': await settings.playbackVoice(lang),
-      'speed': lang == 'en' ? speed : speed.clamp(.85, 1.14)
+      'speed': speed
     }).timeout(const Duration(seconds: 20));
     return (
       audio: wav(clip!['pcm'] as Uint8List, clip['rate'] as int),

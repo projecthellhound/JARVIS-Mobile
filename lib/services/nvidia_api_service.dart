@@ -20,6 +20,44 @@ class StreamToken {
   });
 }
 
+/// Enforce the chosen response length before speech and chat diverge.
+/// Wait for whitespace after punctuation so a decimal split across tokens
+/// is not cut short. Only runs on explicit one-sentence revisions.
+Stream<StreamToken> singleSentence(Stream<StreamToken> stream) async* {
+  var text = '';
+  var reasoning = false;
+  final open = RegExp(r'<(?:think|thinking|reasoning)>');
+  final close = RegExp(r'</(?:think|thinking|reasoning)>');
+  final boundary = RegExp(r"""[.?!।]+["”’']*(?=\s)""");
+  final abbreviation = RegExp(
+      r'(?:(?:^|\s)(?:Mr|Mrs|Ms|Dr|Prof|St)|(?:^|\s)(?:[A-Za-z]\.)*[A-Za-z])\.$');
+  await for (final token in stream) {
+    if (token.isReasoning) {
+      yield token;
+      continue;
+    }
+    if (open.hasMatch(token.text)) reasoning = true;
+    if (reasoning) {
+      if (close.hasMatch(token.text)) reasoning = false;
+      yield token;
+      continue;
+    }
+    final start = text.length;
+    text += token.text;
+    for (final match in boundary.allMatches(text, start > 3 ? start - 3 : 0)) {
+      if (abbreviation.hasMatch(text.substring(0, match.end))) continue;
+      if (match.end > start) {
+        yield StreamToken(
+            text: text.substring(start, match.end),
+            elapsed: token.elapsed,
+            isFirstToken: token.isFirstToken);
+      }
+      return;
+    }
+    yield token;
+  }
+}
+
 /// Result of a completed or timed streaming request.
 class SpeedTestResult {
   final String modelId;
@@ -84,7 +122,7 @@ class NvidiaApiService {
 
     // Count actual user turns. Starting on an orphaned assistant answer
     // can anchor a new request to an unrelated or interrupted conversation.
-    final history = messages.where((m) => !m.interrupted).toList();
+    final history = messages.where((m) => m.includeInContext).toList();
     var first = 0;
     var turns = 0;
     for (int i = history.length - 1; i >= 0; i--) {

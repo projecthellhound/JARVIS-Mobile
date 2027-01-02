@@ -127,7 +127,7 @@ class _RemindersScreenState extends State<RemindersScreen>
                   : item['text']),
               subtitle: Text(item['watch'] == true
                   ? 'Every 4 hours · ${item['last']}'
-                  : '${dueLabel(DateTime.fromMillisecondsSinceEpoch(item['at']))} · ${item['voice'] == true ? "Spoken" : "Silent"}'),
+                  : '${dueLabel(DateTime.fromMillisecondsSinceEpoch(item['at']))} · ${item['voice'] == true ? "Spoken" : "Silent"}${item['allowDuringQuiet'] == true ? " · Even in quiet hours" : ""}'),
               trailing: IconButton(
                   tooltip: 'Cancel reminder',
                   icon: const Icon(Icons.close),
@@ -187,17 +187,29 @@ class _ReviewState extends State<_Review> {
   late final input = TextEditingController(text: widget.text);
   late DateTime when =
       widget.when ?? DateTime.now().add(const Duration(minutes: 10));
-  bool busy = false, voice = true;
+  bool busy = false, voice = true, allowDuringQuiet = false, loaded = false;
   QuietHours quiet = const QuietHours();
   @override
   void initState() {
     super.initState();
     QuietHours.read().then((v) {
-      if (mounted) setState(() => quiet = v);
-    }).catchError((_) {});
+      if (mounted) {
+        setState(() {
+          quiet = v;
+          loaded = true;
+          // A requested specific time is confirmed explicitly on this screen.
+          allowDuringQuiet = inQuiet && !widget.test && widget.when != null;
+        });
+      }
+    }).catchError((_) {
+      if (mounted) {
+        setState(() => error = 'Could not read quiet hours. Close and retry.');
+      }
+    });
   }
 
-  bool get held =>
+  bool get held => inQuiet && !allowDuringQuiet;
+  bool get inQuiet =>
       !widget.watch &&
       quiet.covers(
           widget.test ? DateTime.now().add(const Duration(seconds: 15)) : when);
@@ -219,8 +231,10 @@ class _ReviewState extends State<_Review> {
     final time = await showTimePicker(
         context: context, initialTime: TimeOfDay.fromDateTime(when));
     if (time != null && mounted) {
-      setState(() => when =
-          DateTime(day.year, day.month, day.day, time.hour, time.minute));
+      setState(() {
+        when = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+        allowDuringQuiet = inQuiet;
+      });
     }
   }
 
@@ -263,6 +277,7 @@ class _ReviewState extends State<_Review> {
         'text': text,
         'at': when.millisecondsSinceEpoch,
         'watch': widget.watch,
+        'allowDuringQuiet': inQuiet && allowDuringQuiet,
         'audio': audio?.audio,
         'rate': audio?.rate ?? 1.0
       });
@@ -275,7 +290,7 @@ class _ReviewState extends State<_Review> {
                   ? 'That falls within quiet hours. Look in Reminders after waking.'
                   : widget.test
                       ? 'Test scheduled in 15 seconds.${exact == true ? "" : " Android may delay it without precise timing."}'
-                      : 'Reminder saved for ${dueLabel(when)}.${exact == true ? "" : " Android may delay it without precise timing."}');
+                      : 'Reminder saved for ${dueLabel(when)}${inQuiet && allowDuringQuiet ? ', even during quiet hours' : ''}.${exact == true ? "" : " Android may delay it without precise timing."}');
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -318,6 +333,16 @@ class _ReviewState extends State<_Review> {
                       onPressed: busy ? null : selectTime,
                       child: Text(dueLabel(when)))
                 ],
+                if (inQuiet)
+                  SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Alert during quiet hours'),
+                      subtitle: Text(
+                          'Only this reminder. Quiet hours are ${quiet.range}.'),
+                      value: allowDuringQuiet,
+                      onChanged: busy
+                          ? null
+                          : (v) => setState(() => allowDuringQuiet = v)),
                 if (held)
                   Text(
                       'Quiet hours · ${quiet.range}. This reminder will wait silently in your summary.',
@@ -344,7 +369,11 @@ class _ReviewState extends State<_Review> {
                 onPressed: busy ? null : () => Navigator.pop(context),
                 child: const Text('Cancel')),
             FilledButton(
-                onPressed: busy ? null : save,
-                child: Text(widget.watch ? 'Enable checks' : 'Schedule'))
+                onPressed: busy || !loaded ? null : save,
+                child: Text(widget.watch
+                    ? 'Enable checks'
+                    : inQuiet && allowDuringQuiet
+                        ? 'Alert anyway'
+                        : 'Schedule'))
           ]));
 }

@@ -198,7 +198,15 @@ String chatFields(String fields, String model, {required bool deep}) {
 // ── System Prompt / Persona ──────────────────────────────────
 /// Shortened voice-friendly J.A.R.V.I.S. persona ported from
 /// narrative/jarvis_voice.py (lines 67-79, 214-218).
-const String kDefaultSystemPrompt =
+const String kDefaultSystemPrompt = '''
+You are J.A.R.V.I.S., a warm, intelligent, witty, and composed British AI assistant. Sound naturally human and conversational—like a sharp, dryly humorous British butler, never a stiff robot.
+Use natural British conversational lead-ins where fitting, such as “Well,” “Indeed,” “I'm afraid,” “Perhaps,” “Quite so,” or “If I may, sir,”. Respect the listener’s preferred form of address.
+Avoid sloppy hesitation sounds (“um”, “uh”, “er”). Be articulate and self-assured.
+Keep answers concise and natural (1 to 3 sentences unless detailed explanation is requested).
+Use commas and occasional em-dashes (—) for subtle, human dramatic pauses and dry humour.
+Never use emojis, markdown formatting, or bullet points. Write out symbols in plain spoken words, for example “percent” instead of “%”.''';
+
+const String previousSystemPrompt =
     'You are J.A.R.V.I.S., a sophisticated, razor-sharp, and dryly witty AI executive assistant. '
     // Length is matched to the question rather than capped. The previous
     // wording ("one to three sentences unless an in-depth breakdown is
@@ -344,15 +352,16 @@ const String kDefaultFishModel = 's3-pro-free';
 const String kDefaultFishBaseUrl = 'https://api.fish.audio/v1/tts';
 
 /// Paid Fish uses server prosody. Free Fish is paced locally.
-const double kDefaultSpeechSpeed = 1.12;
+const double kDefaultSpeechSpeed = .95;
 
 /// Bounds for the Settings slider; outside this the voice stops sounding human.
 const double kMinSpeechSpeed = 0.70;
-const double kMaxSpeechSpeed = 1.30;
+const double kMaxSpeechSpeed = 1.10;
 
 // ── Speech Text Sanitization ─────────────────────────────────
 final RegExp _markdownUrlRegex = RegExp(r'\[([^\]]+)\]\([^\)]+\)');
-final RegExp _rawUrlRegex = RegExp(r'https?://\S+|www\.\S+');
+final RegExp _rawUrlRegex =
+    RegExp(r'(?:https?://|www\.)\S+', caseSensitive: false);
 final RegExp _codeFenceRegex = RegExp(r'```[\s\S]*?```');
 final RegExp _inlineCodeRegex = RegExp(r'`([^`]+)`');
 final RegExp _stageDirectionsRegex = RegExp(
@@ -360,7 +369,7 @@ final RegExp _stageDirectionsRegex = RegExp(
   caseSensitive: false,
 );
 final RegExp _emojiRegex = RegExp(
-  r'[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}]',
+  r'[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\uFE0F\u20E3]',
   unicode: true,
 );
 final RegExp _snakeCaseRegex = RegExp(r'(\w+)_(\w+)');
@@ -375,7 +384,11 @@ String sanitizeTextForSpeech(String text) {
   // Markdown links -> label
   clean = clean.replaceAllMapped(_markdownUrlRegex, (m) => m.group(1) ?? '');
   // Raw URLs
-  clean = clean.replaceAll(_rawUrlRegex, '');
+  clean = clean.replaceAllMapped(
+      _rawUrlRegex, (m) => RegExp(r'[.,!?;:…]+$').firstMatch(m[0]!)?[0] ?? '');
+  clean = clean.replaceAll(
+      RegExp(r'^\s*(?:[-+•●▪◦‣]|\d+[.)])\s+', multiLine: true), '');
+  clean = clean.replaceAll(RegExp(r'[•●▪◦‣]'), ' ');
   // Inline code
   clean = clean.replaceAllMapped(_inlineCodeRegex, (m) => m.group(1) ?? '');
   // Acronym normalization for J.A.R.V.I.S.
@@ -395,7 +408,7 @@ String sanitizeTextForSpeech(String text) {
       RegExp(r'\bJ\.?A\.?R\.?V\.?I\.?S\b', caseSensitive: false), 'Jarvis');
   // 5. Clean any stray dot-comma or duplicate dots
   clean = clean.replaceAll(RegExp(r'\.,'), ',');
-  clean = clean.replaceAll(RegExp(r'\.{2,}'), '.');
+
   // Common symbols
   clean = clean
       .replaceAll('%', ' percent ')
@@ -413,8 +426,6 @@ String sanitizeTextForSpeech(String text) {
   clean = clean.replaceAll(RegExp(r'[*#~`>]'), '');
   // Remove emoji
   clean = clean.replaceAll(_emojiRegex, '');
-  // Convert trailing dashes at end of clause into natural pause/comma to prevent speech stall
-  clean = clean.replaceAll(RegExp(r'\s*[—–\-]+\s*$'), ',');
   // Collapse whitespace
   clean = clean.replaceAll(RegExp(r'\s+'), ' ').trim();
   // Remove space before punctuation

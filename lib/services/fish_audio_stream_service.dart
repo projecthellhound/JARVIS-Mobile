@@ -1,3 +1,4 @@
+import 'fish_profile.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -62,6 +63,10 @@ class FishAudioStreamService {
   StreamController<SpeechAudioChunk>? _out;
   Stopwatch? _clock;
   bool _sawAudio = false;
+  bool _sentText = false;
+  String _model = kDefaultFishModel;
+  int? _status(Object? error) =>
+      int.tryParse(RegExp(r'\b(401|402|403)\b').firstMatch('$error')?[1] ?? '');
   bool _closed = false;
 
   FishAudioStreamService({
@@ -75,7 +80,12 @@ class FishAudioStreamService {
   /// used directly. Android-only app, so no web fallback is required.
   static WebSocketChannel _defaultConnect(Uri uri,
       {Iterable<String>? protocols, Map<String, dynamic>? headers}) {
-    return IOWebSocketChannel.connect(uri, headers: headers);
+    final channel = IOWebSocketChannel.connect(uri,
+        headers: headers, connectTimeout: const Duration(seconds: 10));
+    // Failed handshakes surface on both ready and stream. The stream is
+    // the single error path into the paid-to-free fallback.
+    channel.ready.ignore();
+    return channel;
   }
 
   bool get isOpen => _channel != null && !_closed;
@@ -96,6 +106,8 @@ class FishAudioStreamService {
     }
 
     _closed = false;
+    _sentText = false;
+    _model = model;
     _sawAudio = false;
     _clock = Stopwatch()..start();
     final out = StreamController<SpeechAudioChunk>();
@@ -112,7 +124,8 @@ class FishAudioStreamService {
       );
     } catch (e) {
       _clock?.stop();
-      throw FishStreamException('Could not open the voice stream: $e');
+      throw FishStreamException('Could not open the voice stream: $e',
+          statusCode: _status(e));
     }
 
     _send({
@@ -122,13 +135,7 @@ class FishAudioStreamService {
         'reference_id': voiceId,
         'format': 'pcm',
         'sample_rate': kFishPcmSampleRate,
-        'latency': model.endsWith('-free') ? 'balanced' : 'low',
-        'chunk_length': 100,
-        'model': model,
-        if (!model.endsWith('-free'))
-          'prosody': {
-            'speed': speed.clamp(kMinSpeechSpeed, kMaxSpeechSpeed),
-          },
+        ...fishOptions(model, speed),
       },
     });
 
@@ -136,7 +143,8 @@ class FishAudioStreamService {
       _onFrame,
       onError: (Object e) {
         if (!out.isClosed) {
-          out.addError(FishStreamException('Voice stream error: $e'));
+          out.addError(FishStreamException('Voice stream error: $e',
+              statusCode: _status(e)));
         }
         _teardown();
       },
@@ -182,7 +190,9 @@ class FishAudioStreamService {
       case 'error':
         final msg = decoded['message']?.toString() ?? 'unknown voice error';
         if (!out.isClosed) {
-          out.addError(FishStreamException('Fish Audio: $msg'));
+          out.addError(FishStreamException('Fish Audio: $msg',
+              statusCode:
+                  _status(decoded['status'] ?? decoded['code'] ?? msg)));
         }
         _teardown();
         break;
@@ -191,9 +201,10 @@ class FishAudioStreamService {
 
   /// Push text as the model produces it. Safe to call repeatedly.
   void pushText(String text) {
-    final t = text.trim();
+    final t = fishText(text, _model, first: !_sentText);
     if (t.isEmpty || !isOpen) return;
-    _send({'event': 'text', 'text': t});
+    _send({'event': 'text', 'text': _sentText ? ' $t' : t});
+    _sentText = true;
   }
 
   /// Ask Fish to synthesise what it has rather than waiting for more.

@@ -1,3 +1,4 @@
+import 'fish_profile.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
@@ -62,6 +63,34 @@ class FishAudioService {
     }
   }
 
+  Future<({Uint8List bytes, String model})> render({
+    required String apiKey,
+    required String text,
+    required String voiceId,
+    required String model,
+    required double speed,
+    void Function()? onFree,
+  }) async {
+    final connection = _client;
+    Future<Uint8List> run(String tier) => synthesize(
+        apiKey: apiKey,
+        text: text,
+        voiceId: voiceId,
+        model: tier,
+        speed: speed);
+    try {
+      return (bytes: await run(model), model: model);
+    } on FishAudioException catch (e) {
+      if (!identical(connection, _client) ||
+          model != fishPaid ||
+          !fishDenied(e.statusCode)) {
+        rethrow;
+      }
+      onFree?.call();
+      return (bytes: await run(kDefaultFishModel), model: kDefaultFishModel);
+    }
+  }
+
   /// Synthesizes [text] using Fish Audio REST TTS endpoint.
   ///
   /// Ported from desktop `jarvis_voice.py:1464-1488`.
@@ -76,7 +105,7 @@ class FishAudioService {
     String baseUrl = kDefaultFishBaseUrl,
     double speed = kDefaultSpeechSpeed,
   }) async {
-    final cleanText = sanitizeTextForSpeech(text);
+    final cleanText = fishText(text, model);
     if (cleanText.isEmpty) {
       return Uint8List(0);
     }
@@ -93,14 +122,11 @@ class FishAudioService {
       'model': model,
     };
 
-    final clampedSpeed = speed.clamp(kMinSpeechSpeed, kMaxSpeechSpeed);
     final payload = jsonEncode({
       'text': cleanText,
       'reference_id': voiceId,
       'format': 'mp3',
-      'model': model,
-      'latency': 'balanced',
-      if (!model.endsWith('-free')) 'prosody': {'speed': clampedSpeed},
+      ...fishOptions(model, speed),
     });
 
     http.Response response;

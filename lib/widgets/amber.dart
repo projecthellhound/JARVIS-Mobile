@@ -15,6 +15,7 @@ const tau = 2 * pi;
 
 class Amber extends CustomPainter {
   final AnimationController clock, suit;
+  final Animation<double>? boot;
   final Phase state;
   final ValueNotifier<double> level;
 
@@ -23,14 +24,19 @@ class Amber extends CustomPainter {
   final double panelStart;
   final int? battery;
   Amber(this.clock, this.suit, this.state, this.level,
-      {this.demo = false, this.panel, this.panelStart = 0, this.battery})
-      : super(repaint: Listenable.merge([clock, suit]));
+      {this.boot,
+      this.demo = false,
+      this.panel,
+      this.panelStart = 0,
+      this.battery})
+      : super(repaint: Listenable.merge([clock, suit, boot]));
   @override
   bool shouldRepaint(Amber old) => true;
   @override
   void paint(Canvas c, Size size) {
     final t = (clock.lastElapsedDuration?.inMicroseconds ?? 0) / 1e6;
-    final b = state == Phase.booting ? t : 10.0;
+    final b =
+        state == Phase.booting ? (boot == null ? t : 8.78 * boot!.value) : 10.0;
     if (b < .48) return;
     c.translate(size.width / 2, size.height / 2);
     c.scale(size.shortestSide / 1000);
@@ -44,7 +50,7 @@ class Amber extends CustomPainter {
               holo.withValues(alpha: .15 * k),
               Colors.transparent
             ]).createShader(const Rect.fromLTRB(-495, -495, 495, 495)));
-      if (k >= .12) return;
+      if (k >= .24) return;
     }
     final energy = level.value;
     final thinking = state == Phase.thinking;
@@ -71,7 +77,7 @@ class Amber extends CustomPainter {
 
     c.save();
     final scale = ease((b - .48) / .79) + .085 * exp(-pow((b - 1.14) / .22, 2));
-    c.scale(scale);
+    c.scale(scale * (1 - .96 * ease(k / .24)));
     glow(540, .14);
     // A second shell catches light as the core speaks.
     for (int i = 0; i < 3; i++) {
@@ -83,7 +89,19 @@ class Amber extends CustomPainter {
           false,
           pen(.16 + energy * .31, 1.7));
     }
-    final count = size.width < 120 ? 64 : 192;
+    if (size.shortestSide > 140 && (energy > .03 || state == Phase.listening)) {
+      final rays = Path();
+      for (var i = 0; i < 72; i++) {
+        final angle = tau * i / 72 + .09 * t;
+        final start = Offset.fromDirection(angle, 299);
+        final tip = Offset.fromDirection(
+            angle, 303 + energy * (9 + 22 * pow(sin(i * 1.7 + t * 3), 2)));
+        rays.moveTo(start.dx, start.dy);
+        rays.lineTo(tip.dx, tip.dy);
+      }
+      c.drawPath(rays, pen(.22 + energy * .4, 2));
+    }
+    final count = size.width < 120 ? 64 : 164;
     final rows = size.width < 120 ? 6 : 16;
     for (int j = 0; j < 2; j++) {
       final dots = <Offset>[];
@@ -118,9 +136,18 @@ class Amber extends CustomPainter {
     final title = b > 2.46 && b < 6.18;
     final live = panel != null &&
         t >= panelStart &&
-        t < panelStart + (panel == 'return' ? 2.32 : 5) &&
+        t <
+            panelStart +
+                (panel == 'return'
+                    ? 2.32
+                    : panel == 'availability'
+                        ? 3
+                        : 5) &&
         size.shortestSide > 140;
-    final intro = demo && t >= 9.38 && t < 12.38;
+    final intro = demo &&
+        panel == 'availability' &&
+        t >= panelStart &&
+        t < panelStart + 3;
     if (b > .85 && k < 1 && !title && !live && !intro) {
       c.save();
       c.scale(ease((b - .85) * 1.95) *
@@ -195,13 +222,14 @@ class Amber extends CustomPainter {
     if (title) BriefingDisplay.name(c, b);
     if (live && panel == 'return') {
       BriefingDisplay.name(c, 3.86 + t - panelStart);
-    } else if (live) {
+    } else if (live && panel != 'availability') {
       BriefingDisplay.paint(c, panel!, (t - panelStart) / 5, DateTime.now(),
           battery: battery);
     } else if (intro) {
-      final calendar = t >= 10.84;
+      final elapsed = t - panelStart;
+      final calendar = elapsed >= 1.46;
       BriefingDisplay.paint(c, calendar ? 'date' : 'time',
-          calendar ? (t - 10.84) / 1.54 : (t - 9.38) / 1.46, DateTime.now());
+          calendar ? (elapsed - 1.46) / 1.54 : elapsed / 1.46, DateTime.now());
     }
   }
 }
@@ -777,6 +805,29 @@ class ArmorLayer extends CustomPainter {
       final light = ease((part.$1 + 10) / 72);
       stroke.color = holo.withValues(alpha: part.$3 * (.035 + .88 * light));
       c.drawPath(part.$2, stroke);
+    }
+    // The glint is clipped by the same reveal as the plates. It moves
+    // with the projected geometry during pinch, rotation and collapse.
+    if (rise > 0 && rise < 1) {
+      final light = sin(pi * rise);
+      final y = -26 - 195 * rise;
+      final beam = Rect.fromLTWH(-150, y, 300, 15);
+      c.drawRect(
+          beam,
+          Paint()
+            ..shader = LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  holo.withValues(alpha: .32 * light),
+                  holo.withValues(alpha: 0)
+                ]).createShader(beam));
+      c.drawLine(
+          Offset(-150, y + .5),
+          Offset(150, y + .5),
+          Paint()
+            ..color = const Color(0xffcbffff).withValues(alpha: .86 * light)
+            ..strokeWidth = 1);
     }
     final visibility = ease((ca - .06) / .42);
     if (visibility > 0) {

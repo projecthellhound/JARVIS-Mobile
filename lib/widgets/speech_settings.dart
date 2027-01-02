@@ -1,3 +1,4 @@
+import '../services/fish_profile.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/english_speech.dart';
@@ -435,13 +436,15 @@ class _AdvancedVoicesState extends State<AdvancedVoices> {
           decoration: const InputDecoration(labelText: 'Fish model · English'),
           items: [
             const DropdownMenuItem(
-                value: kDefaultFishModel,
-                child: Text('S3 Pro Free · Limited usage')),
+                value: kDefaultFishModel, child: Text('Free · S3 Pro')),
+            const DropdownMenuItem(
+                value: fishAuto,
+                child: Text('Auto · Use credit when available')),
             const DropdownMenuItem(
                 value: 's2.1-pro-free', child: Text('S2.1 Pro Free · Legacy')),
             const DropdownMenuItem(
-                value: 's3-pro', child: Text('S3 Pro · Paid')),
-            if (!{kDefaultFishModel, 's3-pro', 's2.1-pro-free'}
+                value: 's3-pro', child: Text('Pro mode · S3 Pro (paid)')),
+            if (!{fishAuto, kDefaultFishModel, 's3-pro', 's2.1-pro-free'}
                 .contains(fishModel))
               DropdownMenuItem(value: fishModel, child: Text(fishModel)),
           ],
@@ -452,7 +455,9 @@ class _AdvancedVoicesState extends State<AdvancedVoices> {
           }),
       Text(fishModel.endsWith('-free')
           ? 'Free for testing within Fish limits. Speaking rate is applied on this phone. If unavailable, Jarvis uses local speech.'
-          : 'This cloud model may charge your Fish account.'),
+          : fishModel == fishAuto
+              ? 'Auto checks your Fish API credit and uses paid Pro when funds are available. Otherwise it uses Free.'
+              : 'Pro uses paid Fish API credit. If access is denied, Jarvis tries Free.'),
       const SizedBox(height: 16),
       TextField(
           controller: fishVoice,

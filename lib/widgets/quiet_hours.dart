@@ -129,7 +129,7 @@ class _QuietHoursPanelState extends State<QuietHoursPanel> {
         ]),
         const SizedBox(height: 8),
         const Text(
-            'Reminders and Gmail alerts wait here silently. Open Jarvis after waking for a summary. Clock alarms and direct replies still work.',
+            'Routine reminders and Gmail alerts wait here until you return. Choose Alert anyway when scheduling a specific reminder to hear it during quiet hours. Clock alarms still work.',
             style: TextStyle(fontSize: 13, color: Colors.white70))
       ],
       if (error != null)

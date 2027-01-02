@@ -108,14 +108,15 @@ internal class Alerts(private val ctx: Context) {
     fun list() = entries().sortedBy { it.getLong("at") }.map { row ->
         val id=row.getInt("id")
         mapOf("id" to id,"text" to row.getString("text"),"at" to row.getLong("at"),
-            "watch" to (id==WATCH),"voice" to clip(id).exists(),"exact" to precise(),
+            "allowDuringQuiet" to row.optBoolean("allowDuringQuiet",false), "watch" to (id==WATCH),"voice" to clip(id).exists(),"exact" to precise(),
             "last" to (if(id==WATCH)prefs.getString("watchState","Waiting for first check") else null))
     }
-    fun save(text:String, at:Long, watch:Boolean, audio:ByteArray?, rate:Double):Boolean {
+    fun save(text:String, at:Long, watch:Boolean, audio:ByteArray?, rate:Double, allowDuringQuiet:Boolean):Boolean {
         require(allowed() && text.isNotBlank() && text.length<=220)
         require(watch || at>System.currentTimeMillis())
         val id=if(watch) WATCH else prefs.getInt("next",1000)
-        val row=JSONObject().put("id",id).put("text",text).put("at",at).put("rate",rate.coerceIn(0.7,1.3))
+        val row=JSONObject().put("id",id).put("text",text).put("at",at).put("rate",rate.coerceIn(0.7,1.1))
+            .put("allowDuringQuiet",!watch && allowDuringQuiet)
         try {
             if (audio!=null && audio.isNotEmpty()) clip(id).writeBytes(audio) else clip(id).delete()
             val edit=prefs.edit().putString("item.$id",row.toString())
@@ -147,7 +148,9 @@ internal class Alerts(private val ctx: Context) {
     }
     fun notify(id:Int, done:()->Unit) {
         val data=prefs.getString("item.$id",null) ?: return done()
-        val text=JSONObject(data).getString("text")
+        val row=JSONObject(data)
+        val text=row.getString("text")
+        fun heldBack() = sleep.shouldHold(id == WATCH, row.optBoolean("allowDuringQuiet",false))
         val file=clip(id)
         if (id != WATCH) {
             // Both delivery paths run on the main looper. Claim before
@@ -160,7 +163,7 @@ internal class Alerts(private val ctx: Context) {
             if(!allowed())return finish()
             // Evaluate on delivery, including delayed alarms and background Gmail.
             // Do not post a lock screen notification, vibrate or start a player.
-            if (sleep.active()) {
+            if (heldBack()) {
                 hold(text)
                 return finish()
             }
@@ -189,16 +192,19 @@ internal class Alerts(private val ctx: Context) {
             val handler=Handler(Looper.getMainLooper())
             handler.postDelayed(stop,8500)
             try{
+                // MediaPlayer releases its partial wake lock on stop or release.
+                // Keep the screen off. The receiver has an 8.5 second deadline.
+                player.setWakeMode(ctx.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 player.setDataSource(file.path)
                 player.setOnCompletionListener {stop.run()}
                 player.setOnErrorListener {_,_,_->stop.run();true}
                 player.setOnPreparedListener {
-                    if (ended || sleep.active()) {
+                    if (ended || heldBack()) {
                         stop.run()
                     } else {
-                        val rate = JSONObject(data).optDouble("rate", 1.0).toFloat()
+                        val rate = row.optDouble("rate", 1.0).toFloat()
                         runCatching {
                             it.start()
                             if (rate != 1f) it.playbackParams = it.playbackParams.setSpeed(rate).setPitch(1f)

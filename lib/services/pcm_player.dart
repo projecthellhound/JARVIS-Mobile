@@ -124,9 +124,8 @@ class PcmPlayer {
   /// Waits for playback to drain. Returns early if interrupted.
   Future<void> waitUntilDone() async {
     final engine = _engine;
-    while (_handle != null && engine != null) {
-      final h = _handle;
-      if (h == null) break;
+    final h = _handle;
+    while (h != null && _handle == h && engine != null) {
       bool stillGoing;
       try {
         stillGoing = engine.getIsValidVoiceHandle(h);
@@ -136,7 +135,7 @@ class PcmPlayer {
       if (!stillGoing) break;
       await Future<void>.delayed(const Duration(milliseconds: 40));
     }
-    _resetAmplitude();
+    if (_handle == h) _resetAmplitude();
   }
 
   /// Barge-in. Silence is immediate — the buffered remainder is discarded
@@ -146,6 +145,8 @@ class PcmPlayer {
     final engine = _engine;
     final handle = _handle;
     _handle = null;
+    final stream = _stream;
+    _stream = null;
     _ended = true;
 
     if (engine != null && handle != null) {
@@ -153,8 +154,6 @@ class PcmPlayer {
         await engine.stop(handle);
       } catch (_) {}
     }
-    final stream = _stream;
-    _stream = null;
     if (engine != null && stream != null) {
       try {
         await engine.disposeSource(stream);

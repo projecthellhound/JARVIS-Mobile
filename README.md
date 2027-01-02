@@ -9,7 +9,7 @@
 [![Flutter 3.24 or newer](https://img.shields.io/badge/Flutter-3.24%2B-02569B)](#build-from-source)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-97ca00)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-1.7.2-fe7d37)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-1.7.3-fe7d37)](pubspec.yaml)
 [![Model providers](https://img.shields.io/badge/Model_Providers-8%2B-8b1995)](#model-setup)
 <br>
 [![GitHub stars](https://img.shields.io/github/stars/projecthellhound/JARVIS-Mobile?style=social)](https://github.com/projecthellhound/JARVIS-Mobile/stargazers)
@@ -41,11 +41,11 @@ Ask a question, hear an explanation, and open the sources if you want to read fu
 
 ## What's New
 
-**1.7.2** · Ask Jarvis to repeat your last question, even after a web report.
+**1.7.3** · Tap **Live voice** to talk hands-free. You can interrupt an answer with a follow-up, tap the centre stop button to cut a reply short, or tap **End Live** to close the mic.
 
-Replay the spoken walkthrough in **Settings → Guided setup**. Choose your own sleep and wake times in **Settings → Reminders → Quiet hours**. Routine alerts wait silently until you return. Android Clock alarms still work.
+Choose **Alert anyway** for a reminder that should play during quiet hours. Android silent mode, notification volume and Do Not Disturb still apply.
 
-Quick replies skip progress announcements. While Jarvis is working, hold the mic to ask for an update or tap the status button in chat. Stop cancels the request. Detailed research uses web search excerpts and links to the sources. NVIDIA Auto can send complex questions to the deep model. Change the 1.12× default in **Settings → Speaking rate**. Free Fish speech is paced on your phone.
+The introduction, replies and Live share a default speed of **0.95×**. Choose the full briefing, a short systems check or no briefing in Settings. Replay **Guided setup** at any time.
 
 [Connect Gmail](GMAIL.md)
 
@@ -57,7 +57,7 @@ Direct Bring-Your-Own-Key (BYOK) client with no intermediary backend. Token stre
 
 ```mermaid
 flowchart TD
-    U["Operator · Android"] -->|"Hold to talk / Text"| V["VoiceService & STT"]
+    U["Operator · Android"] -->|"Live / Hold to talk / Text"| V["VoiceService & STT"]
     V -->|"Current request"| R["Model chooses a task"]
     R -->|"Allowed tool"| T["Android, web or Gmail"]
     T -->|"Spoken answer"| FS
@@ -130,15 +130,16 @@ Requires **Flutter 3.24+** (Dart 3.5+) and the Android SDK. Configure your relea
 
 | Control | Action |
 | --- | --- |
+| Live voice | Speak naturally and pause to send. Interrupt a reply by speaking. Tap **End Live** to close the microphone. |
 | Microphone | Hold until **Listening** appears. Release to send or slide up to cancel. Holding again interrupts playback. |
 | Core | Drag down to type, sideways to reposition the docked core, or up to return to voice. |
 | Keyboard | Compose up to five visible lines and send with the arrow. |
-| Helmet at bottom right | Open the armour, drag to rotate, pinch to zoom and tap to dismiss. The reactor is visible only from the front. |
+| Helmet at bottom right | Drag the armour to rotate it, pinch to zoom and tap to dismiss. Dragging during the briefing keeps the projection open. |
 | Jarvis title | Replay the introduction. Enable spoken replies and raise the volume to hear it. |
 | Grid | Open reminders, system status, clock, calendar, permissions, timers, alarms or deep reasoning. |
 | Gear at top right | Choose a language, provider, voice, speaking rate and preferred name. |
 
-Say “Call me Alex” or “Switch to Tamil” to change preferences. PCM gain starts at 100% and can reach 200%. Android media volume is separate. For cloud English, select [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) or [Fish Audio](https://fish.audio/app/developers/api-keys/). Cloud English replies and briefings go to the selected provider. Fish defaults to [S3 Pro Free](https://docs.fish.audio/developer-guide/models-pricing/models/s3-pro) for development under fair-use limits. Paid S3 Pro requires an explicit selection. Quota failures fall back to local speech.
+Say “Call me Alex” or “Switch to Tamil” to change preferences. PCM gain starts at 100% and can reach 200%. Android media volume is separate. For cloud English, select [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) or [Fish Audio](https://fish.audio/app/developers/api-keys/). Cloud English replies and briefings go to the selected provider. Fish defaults to [S3 Pro Free](https://docs.fish.audio/developer-guide/models-pricing/models/s3-pro) for development under fair-use limits. In Advanced settings, Auto can spend available API credit. Pro requests paid speech and retries on Free if access is denied. Quota failures fall back to local speech.
 
 Speech Aloud uses downloaded Android voices. Selecting ElevenLabs or Fish Audio overrides English only. If a saved voice is removed, reinstall it or choose a replacement in Jarvis.
 
@@ -167,6 +168,7 @@ Each hosted provider has a separate key in secure storage. To get started with N
 
 ## Privacy
 
+- **Live voice** listens during replies and sends recognised speech to your AI provider after a pause. It stops when you switch to chat, leave the app, or go 90 seconds without a recognised turn. Android recognition can miss words or pick up nearby voices.
 - Jarvis reads phone status on request. If you use a cloud voice, that provider receives the spoken report. System results are omitted from saved chat and model context.
 - Quiet hours are optional and follow local device time. Jarvis checks again when an alert arrives. During quiet hours it saves up to 50 held updates on this phone. Review or dismiss them in Reminders. The next briefing after quiet hours can announce a count without reading the contents. Opening Jarvis during quiet hours skips the automatic briefing.
 - Review each reminder before scheduling. When spoken delivery is enabled, Jarvis renders the phrase through your chosen provider at setup and keeps a private audio clip until delivery or cancellation. It can play while locked. Silent mode and Do Not Disturb suppress speech. Long reminders use a shorter spoken notice. Android may delay alarms without precise timing access.
